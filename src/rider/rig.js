@@ -29,10 +29,11 @@ export class RiderRig {
     this.line = new THREE.Mesh(geo, m.line);
     this.board = new THREE.Mesh(bgeo, m.board);
     this.boardLine = new THREE.Mesh(bgeo, m.boardLine);
-    this.body.userData.depth = m.depth; this.board.userData.depth = m.boardDepth;
     for (const o of [this.body, this.line, this.board, this.boardLine]) { o.frustumCulled = false; o.renderOrder = 3; this.group.add(o); }
     for (const o of [this.board, this.boardLine]) o.matrixAutoUpdate = false;
-    this.casters = [this.body, this.board];
+    this.shadow = new THREE.Group();
+    for (const [g, mt] of [[buildRiderGeometry(2.6), m.depth], [bgeo, m.boardDepth]]) { const o = new THREE.Mesh(g, mt); o.frustumCulled = false; o.matrixAutoUpdate = false; this.shadow.add(o); }
+    this.shadow.children[1].matrixWorld = this.board.matrixWorld;
     this._restBones();
     this.J = {}; for (const k of ['pelvis', 'chest', 'neck', 'head', 'hipF', 'hipB', 'kneF', 'kneB', 'ankF', 'ankB', 'shoF', 'shoB', 'elbF', 'elbB', 'hanF', 'hanB']) this.J[k] = v();
     this.P = { crouch: 0.4, lean: 0, roll: 0, yaw: 0, tuck: 0, air: 0, grab: 0, bend: 0.3, brake: 0, chestYaw: 0.6, look: v(1, 0, 0), swing: 0, twist: 0 };
@@ -42,6 +43,8 @@ export class RiderRig {
     this.boardLocal = new THREE.Matrix4();
     this.centre = v(); this.handDrag = 0; this.handPos = v();
     this.t = 0;
+    this._pool = Array.from({ length: 80 }, () => v()); this._pi = 0;
+    this._L = (x, y, z) => (this._pool[this._pi++] || (this._pool[this._pi - 1] = v())).set(x, y, z); this._C = (a) => this._L(a.x, a.y, a.z);
     this._initScarf();
   }
 
@@ -150,7 +153,7 @@ export class RiderRig {
     this.root.compose(pos, this._tq || (this._tq = new THREE.Quaternion()), this._sc || (this._sc = v(SCALE, SCALE, SCALE)));
     this._tq.copy(quat).multiply(rq); this.root.compose(pos, this._tq, this._sc);
     const inv = (this._iq || (this._iq = new THREE.Quaternion())).copy(this._tq).invert();
-    const L = (x, y, z) => v(x, y, z);
+    this._pi = 0; const L = this._L, C = this._C;
 
     // --- torso
     const k = P.crouch, body = P.lean * lerp(1, 0.55, P.brake), toe = Math.max(0, P.lean), heel = Math.max(0, -P.lean);
@@ -164,16 +167,16 @@ export class RiderRig {
     P.chestYaw = damp(P.chestYaw, 0.62 + 0.25 * P.tuck + turnO + clamp(r.spinV * side * (air ? 0.13 : 0), -0.8, 0.8) - 0.5 * P.brake * bs * 0, 9, dt);
     const bend = lerp(0.24 + 0.62 * k + 0.55 * P.tuck - 0.42 * toe + 0.42 * heel, g.bend + 0.2, gk * 0.85);
     const facP = L(Math.sin(openP), 0, Math.cos(openP)), facC = L(Math.sin(P.chestYaw), 0, Math.cos(P.chestYaw));
-    const sp = L(0, 1, 0).multiplyScalar(Math.cos(bend)).add(L(0.10 + 0.25 * P.tuck, 0, 0)).add(facC.clone().multiplyScalar(Math.sin(bend)));
+    const sp = L(0, 1, 0).multiplyScalar(Math.cos(bend)).add(L(0.10 + 0.25 * P.tuck, 0, 0)).add(C(facC).multiplyScalar(Math.sin(bend)));
     // carve: lower body lays over, upper body stays closer to upright
-    const tiltQ = new THREE.Quaternion().setFromAxisAngle(L(1, 0, 0), body * 0.62); sp.applyQuaternion(tiltQ).normalize();
-    const hipUp = up.clone().lerp(sp, 0.45).normalize();
+    const tiltQ = (this._tilt || (this._tilt = new THREE.Quaternion())).setFromAxisAngle(L(1, 0, 0), body * 0.62); sp.applyQuaternion(tiltQ).normalize();
+    const hipUp = C(up).lerp(sp, 0.45).normalize();
     J.chest.copy(pel).addScaledVector(hipUp, 0.12).addScaledVector(sp, 0.215);
     J.neck.copy(J.chest).addScaledVector(sp, 0.2);
     const pose = this.pose;
     facC.applyQuaternion(tiltQ); facP.applyQuaternion(tiltQ);
-    this._frame(pose[B.pelvis], pel, hipUp, facP); const pX = this._x.clone(), pY = this._y.clone();
-    this._frame(pose[B.chest], J.chest, sp, facC); const cX = this._x.clone(), cZ = this._z.clone(), cY = this._y.clone();
+    this._frame(pose[B.pelvis], pel, hipUp, facP); const pX = C(this._x), pY = C(this._y);
+    this._frame(pose[B.chest], J.chest, sp, facC); const cX = C(this._x), cY = C(this._y);
 
     // --- head: eyes through the turn
     const look = this._lk || (this._lk = v());
@@ -184,7 +187,7 @@ export class RiderRig {
     if (crash) look.set(0.4, 0, 1).normalize();
     P.look.lerp(look, 1 - Math.exp(-11 * dt)).normalize();
     const wu = this._wu || (this._wu = v()); wu.set(0, 1, 0).applyQuaternion(inv); if (air) wu.lerp(sp, 0.75);
-    const headUp = sp.clone().multiplyScalar(0.45).add(wu.multiplyScalar(0.55)).normalize();
+    const headUp = C(sp).multiplyScalar(0.45).add(wu.multiplyScalar(0.55)).normalize();
     J.head.copy(J.neck).addScaledVector(headUp, 0.135).addScaledVector(P.look, 0.02);
     this._frame(pose[B.head], J.head, headUp, P.look);
 
@@ -194,7 +197,7 @@ export class RiderRig {
       const ank = J['ank' + f].set(0.26 * s, 0.13, 0).applyMatrix4(this.boardLocal);
       const pole = L(0.42 * s, 0.1, 1).applyQuaternion(tiltQ);
       this._ik(hip, ank, this.L.th, this.L.sh, pole, J['kne' + f]);
-      const kd = J['kne' + f].clone().sub(hip.clone().add(ank).multiplyScalar(0.5)); if (kd.lengthSq() < 1e-5) kd.copy(pole);
+      const kd = C(J['kne' + f]).sub(C(hip).add(ank).multiplyScalar(0.5)); if (kd.lengthSq() < 1e-5) kd.copy(pole);
       this._limb(pose[B['th' + f]], hip, J['kne' + f], kd); this._limb(pose[B['sh' + f]], J['kne' + f], ank, kd);
       const bx = L(0, 1, 0).applyQuaternion(bq), bz = L(0, 0, 1).applyQuaternion(bq);
       this._frame(pose[B['ft' + f]], ank, bx, bz);
@@ -227,9 +230,9 @@ export class RiderRig {
     for (const [s, f, tgt] of [[1, 'F', this.hF], [-1, 'B', this.hB]]) {
       const sh = J['sho' + f], ha = J['han' + f].copy(tgt), pole = L(0.25 * s, -0.75, -0.55);
       this._ik(sh, ha, this.L.ua, this.L.fa, pole, J['elb' + f]);
-      const el = J['elb' + f], kd = el.clone().sub(sh.clone().add(ha).multiplyScalar(0.5)); if (kd.lengthSq() < 1e-5) kd.copy(pole);
+      const el = J['elb' + f], kd = C(el).sub(C(sh).add(ha).multiplyScalar(0.5)); if (kd.lengthSq() < 1e-5) kd.copy(pole);
       this._limb(pose[B['ua' + f]], sh, el, kd); this._limb(pose[B['fa' + f]], el, ha, kd);
-      this._limb(pose[B['ha' + f]], ha, ha.clone().multiplyScalar(2).sub(el), kd);
+      this._limb(pose[B['ha' + f]], ha, C(ha).multiplyScalar(2).sub(el), kd);
     }
 
     for (let i = 0; i < 15; i++) this.m.bones.value[i].multiplyMatrices(this.root, pose[i]).multiply(this.restInv[i]);
@@ -249,10 +252,10 @@ export class RiderRig {
     this._sm.multiplyMatrices(this.root, this.pose[B.chest]); a.set(-0.05, 0.235, -0.12).applyMatrix4(this._sm);
     if (this.first) for (let i = 0; i < n; i++) { p[i].copy(a).add(v(0, -i * seg, i * 0.01)); q[i].copy(p[i]); }
     if (this.first) this._lastA = null; // teleported: nothing to carry
-    const steps = Math.max(1, Math.ceil(dt / 0.009)), h = dt / steps, d = v();
+    const steps = Math.max(1, Math.ceil(dt / 0.009)), h = dt / steps, d = this._L(0, 0, 0), C = this._C;
     // move with the body, then let relative wind take it
-    const carry = this._lastA ? a.clone().sub(this._lastA) : v(); this._lastA = a.clone();
-    const rel = r.vel.clone().multiplyScalar(-1).add(wind), sp = rel.length();
+    const carry = this._lastA ? C(a).sub(this._lastA) : this._L(0, 0, 0); this._lastA = (this._la || (this._la = v())).copy(a);
+    const rel = C(r.vel).multiplyScalar(-1).add(wind), sp = rel.length();
     for (let i = 0; i < n; i++) { p[i].addScaledVector(carry, 1); q[i].addScaledVector(carry, 1); }
     for (let s = 0; s < steps; s++) {
       const tt = this.t + s * h;
@@ -263,10 +266,10 @@ export class RiderRig {
       }
       for (let k = 0; k < 3; k++) { p[0].copy(a); for (let i = 1; i < n; i++) { d.subVectors(p[i], p[i - 1]); const L = d.length() || 1e-4; const c = (L - seg) / L; if (i === 1) p[i].addScaledVector(d, -c); else { p[i].addScaledVector(d, -c * 0.6); p[i - 1].addScaledVector(d, c * 0.4); } } }
     }
-    const at = this.scarf.geometry.attributes.position, up = v(0, 1, 0);
+    const at = this.scarf.geometry.attributes.position, up = this._L(0, 1, 0), w = this._L(0, 0, 0);
     for (let i = 0; i < n; i++) {
       d.subVectors(p[Math.min(n - 1, i + 1)], p[Math.max(0, i - 1)]).normalize();
-      const w = up.clone().addScaledVector(d, -up.dot(d)); if (w.lengthSq() < 1e-4) w.set(1, 0, 0); w.normalize().multiplyScalar(lerp(0.045, 0.068, i / n) * SCALE);
+      w.copy(up).addScaledVector(d, -up.dot(d)); if (w.lengthSq() < 1e-4) w.set(1, 0, 0); w.normalize().multiplyScalar(lerp(0.045, 0.068, i / n) * SCALE);
       at.setXYZ(i * 2, p[i].x - w.x, p[i].y - w.y, p[i].z - w.z); at.setXYZ(i * 2 + 1, p[i].x + w.x, p[i].y + w.y, p[i].z + w.z);
     }
     at.needsUpdate = true;

@@ -17,7 +17,8 @@ export class Pipeline {
     this.shadowRT = new THREE.WebGLRenderTarget(S, S, { depthTexture: dt, depthBuffer: true, generateMipmaps: false });
     this.shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 260);
     U.uShadowMap.value = dt;
-    this.shadowScene = new THREE.Scene(); this.shadowScene.matrixWorldAutoUpdate = false;
+    this.shadowScene = new THREE.Scene(); this.shadowScene.matrixWorldAutoUpdate = false; // holds its own depth-only meshes
+    this._l = new THREE.Vector3(); this._q = new THREE.Quaternion();
 
     this.u = {
       tC: { value: null }, tD: { value: null }, tB: { value: null }, uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() }, uMove: { value: new THREE.Vector3() },
@@ -52,25 +53,23 @@ export class Pipeline {
     this.scene = new THREE.WebGLRenderTarget(w, h, { ...o, depthBuffer: true, samples: this.samples, depthTexture });
     this.blurRT = new THREE.WebGLRenderTarget(w, h, o);
     this.levels = []; let a = w >> 1, b = h >> 1;
-    for (let i = 0; i < 6 && b > 8; i++) { this.levels.push(new THREE.WebGLRenderTarget(a, b, o)); a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); }
-    this.w = w; this.h = h; this.hasPrev = false;
+    for (let i = 0; i < (h > 1500 ? 7 : 6) && b > 8; i++) { this.levels.push(new THREE.WebGLRenderTarget(a, b, o)); a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); }
+    this.w = w; this.h = h; this.hasPrev = false; this.stale = true;
   }
 
   _pass(mat, rt) { this.quad.material = mat; this.r.setRenderTarget(rt); this.r.render(this.qs, this.qc); }
 
-  shadows(casters, focus) {
+  /** Point the shadow camera at the rider. Do this before choosing what to draw into it. */
+  aim(focus) {
     const R = 38, c = this.shadowCam, sun = U.uSunDir.value, tx = (2 * R) / 2048;
     c.left = -R; c.right = R; c.top = R; c.bottom = -R;
     // snap to texels so shadow edges don't crawl
     c.position.copy(sun).multiplyScalar(130); c.lookAt(0, 0, 0); c.updateMatrixWorld();
-    const l = focus.clone().applyQuaternion(c.quaternion.clone().invert()); l.x = Math.round(l.x / tx) * tx; l.y = Math.round(l.y / tx) * tx; l.applyQuaternion(c.quaternion);
+    const l = this._l.copy(focus).applyQuaternion(this._q.copy(c.quaternion).invert()); l.x = Math.round(l.x / tx) * tx; l.y = Math.round(l.y / tx) * tx; l.applyQuaternion(c.quaternion);
     c.position.copy(l).addScaledVector(sun, 130); c.updateMatrixWorld(); c.updateProjectionMatrix();
     U.uShadowMat.value.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); U.uShadowC.value.set(focus.x, focus.y, focus.z, 35);
-    const s = this.shadowScene, back = []; s.children.length = 0;
-    for (const m of casters) { if (!m.userData.depth || m.userData.near === false) continue; back.push([m, m.material, m.visible]); m.material = m.userData.depth; m.visible = true; s.children.push(m); }
-    const auto = this.r.autoClear; this.r.autoClear = true; this.r.setRenderTarget(this.shadowRT); this.r.render(s, c); this.r.autoClear = auto;
-    for (const [m, mt, v] of back) { m.material = mt; m.visible = v; } s.children.length = 0;
   }
+  shadows() { const r = this.r, auto = r.autoClear; r.autoClear = true; r.setRenderTarget(this.shadowRT); r.render(this.shadowScene, this.shadowCam); r.autoClear = auto; }
 
   render(scene, camera, dt, p) {
     const r = this.r, u = this.u;

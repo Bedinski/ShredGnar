@@ -7,7 +7,8 @@ const GLYPH = {
   park: '<path d="M8 4h24a5 5 0 0 1 5 5v22a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5Z" fill="#f28a1c" stroke="#fff" stroke-width="3"/>',
 };
 // both sets are in the page; the body's .touch class picks one
-const KEYS = '<div class="keys"><b>A D</b><span>carve, or spin in the air</span><b>W S</b><span>tuck and brake, or flip in the air</span><b>Space</b><span>hold to load, release to pop</span><b>J K L</b><span>grabs (also U I O P)</span><b>Shift</b><span>spend flow on speed</span><b>R M Esc</b><span>restart, mute, pause</span></div>'
+const KEYS = '<div class="keys"><b>A D</b><span>carve, or spin in the air</span><b>W S</b><span>tuck and brake, or flip in the air</span><b>Space</b><span>hold to load, release to pop</span><b>J K L</b><span>grabs (also U I O P)</span><b>Shift E</b><span>spend flow on speed</span><b>R M F Esc</b><span>restart, mute, full screen, pause</span></div>'
+  + '<div class="keys pk"><b>Left stick</b><span>carve, tuck, or spin and flip in the air</span><b>A</b><span>hold to load, release to pop</span><b>X Y B LB</b><span>grabs</span><b>LT RT</b><span>brake, spend flow on speed</span><b>View, Menu</b><span>restart, pause</span></div>'
   + '<div class="keys tk"><b>Drag</b><span>left side: carve, or spin in the air</span><b>Up, down</b><span>tuck and brake, or flip in the air</span><b>Pop</b><span>hold to load, release at the lip</span><b>Grab</b><span>hold in the air, new grab each time</span><b>Boost</b><span>spend flow on speed</span></div>';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -44,7 +45,7 @@ export class Hud {
     $('#bP').addEventListener('click', () => cb.pause());
     if (document.fullscreenEnabled) { // Android and tablets; iPhones get the same from Add to Home Screen
       const f = $('#oF'), lab = () => (f.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'); f.hidden = false; lab(); document.addEventListener('fullscreenchange', lab);
-      f.addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' }))?.catch?.(() => {}));
+      f.addEventListener('click', () => cb.full());
     }
     this.last = {};
   }
@@ -63,7 +64,7 @@ export class Hud {
     const N = 40, pts = Array.from({ length: N + 1 }, (_, k) => stats.path(k / N)), mx = Math.max(...pts.map(Math.abs), 20); this.pathPts = pts.map((p) => 23 + (p / mx) * 17);
     const d = 'M' + this.pathPts.map((x, k) => `${x.toFixed(1)} ${((k / N) * 300).toFixed(1)}`).join('L');
     this.e.line.innerHTML = `<path d="${d}" fill="none" stroke="${getComputedStyle(document.documentElement).getPropertyValue('--ink')}" stroke-width="11" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle r="9" fill="var(--hot)" stroke="var(--ink)" stroke-width="4"/>`;
-    this.dot = $('circle', this.e.line);
+    this.dot = $('circle', this.e.line); this.last.dt = null;
   }
   mode(m) { this.hud.classList.remove('still'); this.menu.classList.toggle('off', m !== 'menu'); this.menu.inert = m !== 'menu'; this.hud.classList.toggle('off', m === 'menu' || m === 'done'); if (m !== 'pause' && m !== 'done') this.over.innerHTML = ''; if (m === 'menu') { this.e.trick.className = 'gone st'; } }
   set(k, v, fn) { if (this.last[k] !== v) { this.last[k] = v; fn(v); } }
@@ -71,13 +72,13 @@ export class Hud {
     const e = this.e;
     this.set('sp', Math.round(g.speed * 3.6), (v) => (e.speed.textContent = v)); this.set('sc', Math.round(g.shown), (v) => (e.score.textContent = fmt(v)));
     this.set('mu', g.mult, (v) => { e.mult.textContent = v > 1 ? `×${v}` : ''; if (v > 1) e.mult.animate?.([{ transform: 'scale(1.7)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'ease-out' }); });
-    e.chain.style.opacity = g.chain > 0 && g.mult > 1 ? 1 : 0; e.chainI.style.transform = `scaleX(${g.chain.toFixed(3)})`;
-    e.flowI.style.transform = `scaleX(${g.flow.toFixed(3)})`; this.set('ff', g.flow > 0.97, (v) => e.flow.classList.toggle('full', v)); this.set('fo', g.boost, (v) => e.flow.classList.toggle('on', v));
+    const on = g.chain > 0 && g.mult > 1; this.set('co', on, (v) => (e.chain.style.opacity = v ? 1 : 0)); if (on) this.set('cv', Math.round(g.chain * 200), (v) => (e.chainI.style.transform = `scaleX(${v / 200})`));
+    this.set('fw', Math.round(g.flow * 250), (v) => (e.flowI.style.transform = `scaleX(${v / 250})`)); this.set('ff', g.flow > 0.97, (v) => e.flow.classList.toggle('full', v)); this.set('fo', g.boost, (v) => e.flow.classList.toggle('on', v));
     this.set('ch', Math.round(g.charge * 40), (v) => e.bJ.style.setProperty('--v', v / 40)); this.set('fl', Math.round(g.flow * 60), (v) => e.bB.style.setProperty('--v', v / 60));
-    this.set('pc', `${g.air ? 'air' : ''} ${g.flow > 0.97 ? 'full' : ''} ${g.flow < 0.06 ? 'dry' : ''}`, (v) => (e.pads.className = v));
-    this.set('ck', clock(g.time), (v) => (e.clock.textContent = v));
+    this.set('pc', (g.air ? 1 : 0) + (g.flow > 0.97 ? 2 : 0) + (g.flow < 0.06 ? 4 : 0), (v) => (e.pads.className = `${v & 1 ? 'air' : ''} ${v & 2 ? 'full' : ''} ${v & 4 ? 'dry' : ''}`));
+    this.set('ck', Math.floor(g.time * 10), () => (e.clock.textContent = clock(g.time)));
     this.set('lv', g.live, (v) => { e.live.textContent = v || e.live.textContent; e.live.style.opacity = v ? 1 : 0; });
-    if (this.dot) { const k = Math.min(1, Math.max(0, g.prog)) * 40, i = Math.min(39, Math.floor(k)), x = this.pathPts[i] + (this.pathPts[i + 1] - this.pathPts[i]) * (k - i); this.dot.setAttribute('cx', x.toFixed(1)); this.dot.setAttribute('cy', (k * 7.5).toFixed(1)); }
+    if (this.dot) this.set('dt', Math.round(g.prog * 600), () => { const k = Math.min(1, Math.max(0, g.prog)) * 40, i = Math.min(39, Math.floor(k)), x = this.pathPts[i] + (this.pathPts[i + 1] - this.pathPts[i]) * (k - i); this.dot.setAttribute('cx', x.toFixed(1)); this.dot.setAttribute('cy', (k * 7.5).toFixed(1)); });
   }
   trick(name, pts, bad) { const t = this.e.trick; this.e.tn.textContent = name; this.e.tp.textContent = pts || ''; t.className = 'st'; void t.offsetWidth; t.className = 'st pop' + (bad ? ' bad' : ''); clearTimeout(this.tt); this.tt = setTimeout(() => t.classList.add('gone'), 1500); }
   note(s) { const n = this.e.note; n.textContent = s; n.style.opacity = 1; clearTimeout(this.nt); this.nt = setTimeout(() => (n.style.opacity = 0), 750); }

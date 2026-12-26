@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { U, makeNoiseTexture } from './core/shaderlib.js';
+import { U, makeNoiseTexture, makeNoiseSlopes } from './core/shaderlib.js';
 import { clamp, damp, lerp, smooth, wrapPi } from './core/math.js';
 import { Pipeline } from './core/pipeline.js';
 import { ChaseCam } from './core/camera.js';
@@ -17,7 +17,8 @@ import { RiderRig, GRABS } from './rider/rig.js';
 import { Hud, fmt } from './ui/hud.js';
 
 const H = 1 / 120;
-const QUALITY = { Low: { grid: 28, samples: 0, px: 1.3e6, spray: 0.45, snow: 1500 }, Medium: { grid: 40, samples: 4, px: 2.4e6, spray: 0.75, snow: 3000 }, High: { grid: 48, samples: 4, px: 5e6, spray: 1, snow: 5000 } };
+const DESK = !Input.touchFirst(); // a computer: allow every pixel of a 4K screen, where a phone or tablet would only get hot
+const QUALITY = { Low: { grid: 28, samples: 0, px: 1.3e6, spray: 0.45, snow: 1500 }, Medium: { grid: 40, samples: 4, px: DESK ? 3.7e6 : 2.4e6, spray: 0.75, snow: 3000 }, High: { grid: 48, crags: 8, samples: 4, px: DESK ? 8.9e6 : 5e6, spray: 1, snow: 5000 } };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('shredgnar.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('shredgnar.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
 class Game {
@@ -28,26 +29,40 @@ class Game {
     if (!r.getContext().getExtension('EXT_color_buffer_float')) throw new Error('This game needs floating-point render targets, which this device does not support.');
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.25, 9000);
     this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = true;
-    U.uNoise.value = makeNoiseTexture();
+    U.uNoise.value = makeNoiseTexture(); U.uNoiseG.value = makeNoiseSlopes(U.uNoise.value);
     this.qName = store.get('quality', store.get('autoQuality', Input.touchFirst() ? 'Medium' : 'High')); if (!QUALITY[this.qName]) this.qName = 'High'; const Q = QUALITY[this.qName];
     this.pipe = new Pipeline(r); this.pipe.samples = Q.samples;
-    this.terrain = new Terrain(r); this.trails = new Trails(r); this.snow = new SnowField(Q.grid); this.sky = new Sky(); this.props = new Props();
+    this.terrain = new Terrain(r); this.trails = new Trails(r); this.snow = new SnowField(Q.grid, Q.crags); this.sky = new Sky(); this.props = new Props();
     this.spray = new Spray(Q.spray); this.flakes = new Snowfall(6000); this.rig = new RiderRig(); this.rider = new Rider(this.terrain);
-    this.scene.add(this.snow.mesh, this.sky.mesh, this.props.group, this.spray.group, this.flakes.mesh, this.rig.group);
+    this.scene.add(this.snow.group, this.sky.mesh, this.props.group, this.spray.group, this.flakes.mesh, this.rig.group);
+    this.pipe.shadowScene.add(this.rig.shadow, this.props.shadow);
     this.chase = new ChaseCam(this.camera); this.audio = new Audio(); this.input = new Input(canvas);
     this.inp = { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null };
     this.best = store.get('best', {}); this.audio.muted = store.get('muted', false); this.idx = clamp(store.get('resort', 0), 0, RESORTS.length - 1);
-    this.hud = new Hud(document.getElementById('ui'), RESORTS, { pick: (i) => { this.audio.start(); this.audio.play('ui'); this.pickSoon(i); }, start: () => this.start(), pause: () => this.togglePause(), menu: () => this.toMenu(), mute: () => this.toggleMute(), quality: () => this.cycleQuality(), nextResort: () => { this.toMenu((this.idx + 1) % RESORTS.length); } });
+    this.hud = new Hud(document.getElementById('ui'), RESORTS, { pick: (i) => { this.audio.start(); this.audio.play('ui'); this.pickSoon(i); }, start: () => this.start(), pause: () => this.togglePause(), menu: () => this.toMenu(), mute: () => this.toggleMute(), quality: () => this.cycleQuality(), full: () => this.fullscreen(), nextResort: () => { this.toMenu((this.idx + 1) % RESORTS.length); } });
     this.input.bindButton(document.getElementById('bJ'), 'jump'); { const G = Object.keys(GRABS); let n = 0; this.input.bindButton(document.getElementById('bG'), 'grab', () => G[n++ % G.length]); } this.input.bindButton(document.getElementById('bB'), 'boost');
     this.input.on.key = (c, e) => this.key(c, e); this.input.on.blur = () => { if (this.state === 'play') this.togglePause(); }; this.input.stick = document.getElementById('stick');
     this.input.on.visible = (v) => { const c = this.audio.ctx; if (!v) c?.suspend?.(); else if (this.state !== 'pause') c?.resume?.(); this.lastT = performance.now(); };
+    document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) return; navigator.keyboard?.unlock?.(); if (!this.leaving && this.state === 'play') this.togglePause(); this.leaving = false; }); // where Esc is taken by the browser, it still pauses
     canvas.addEventListener('webglcontextrestored', () => location.reload()); // phones drop the GPU context in the background; the hill lives there
     this.hud.setOptions(this.audio.muted, this.qName);
     this.state = 'menu'; this.acc = 0; this.time = 0; this.white = 1; this.wind = new THREE.Vector3(); this.rp = new THREE.Vector3(); this.rq = new THREE.Quaternion(); this.camV = new THREE.Vector3(); this.lastCam = new THREE.Vector3();
     this.scale = 1; this.slow = 0; this.score = this.newScore();
     this.load(this.idx); new ResizeObserver(() => { const wide = canvas.clientWidth > canvas.clientHeight; if (this.wide !== undefined && this.wide !== wide) this.input.release(); this.wide = wide; this.resize(); this.frameView(); }).observe(canvas); this.resize(); this.toMenu();
-    document.getElementById('boot')?.remove();
+    this.warm(); document.getElementById('boot')?.remove();
     this.lastT = performance.now(); r.setAnimationLoop((t) => this.frame(t));
+  }
+
+  /** Draw one of everything behind the loading text. Drivers compile a shader the first time it is used, and
+   *  most things here are only drawn once they are needed: without this the first spray or birch stalls the run. */
+  warm() {
+    const undo = []; for (const root of [this.scene, this.pipe.shadowScene]) root.traverse((o) => {
+      const g = o.geometry, was = [o.visible, o.frustumCulled, o.count, g?.instanceCount, g?.drawRange.start, g?.drawRange.count]; o.visible = true; o.frustumCulled = false;
+      if (g) { if (o.isInstancedMesh) o.count = Math.max(1, o.count); if (g.isInstancedBufferGeometry) g.instanceCount = Math.max(1, Math.min(g.instanceCount, 1e5)); if (g.drawRange.count === 0) g.setDrawRange(0, 3); }
+      undo.push(() => { [o.visible, o.frustumCulled] = was; if (o.isInstancedMesh) o.count = was[2]; if (g?.isInstancedBufferGeometry) g.instanceCount = was[3]; if (g) g.setDrawRange(was[4], was[5]); });
+    });
+    this.pipe.aim(this.rp); this.pipe.shadows(); this.pipe.render(this.scene, this.camera, 0.016, { blur: 0.62, exposure: 1, rush: 0, white: 1, bloom: 0.5, cut: true });
+    for (let i = undo.length - 1; i >= 0; i--) undo[i]();
   }
 
   newScore() { return { total: 0, shown: 0, mult: 1, chain: 0, best: null, top: 0, air: 0, time: 0, live: '' }; }
@@ -59,7 +74,7 @@ class Game {
     U.uSunCol.value.set(l.sun).multiplyScalar(l.sunI); { const c = U.uSunCol.value, m = Math.max(c.r, c.g, c.b), k = l.snowPale ?? 0.2; U.uSnowSun.value.setRGB(lerp(c.r, m, k), lerp(c.g, m * 0.965, k), lerp(c.b, m * 0.93, k)); }
     for (const [k, v] of [['uAmb', l.amb], ['uBounce', l.bounce], ['uZenith', l.zenith], ['uSky', l.sky], ['uHorizon', l.horizon], ['uFogCol', l.fog], ['uFogSun', l.fogSun], ['uCloud', l.cloud], ['uCloudShade', l.cloudShade]]) U[k].value.set(v);
     U.uFogDen.value = l.fogDen; U.uCloudAmt.value = l.cloudAmt; U.uNight.value = l.night ? 1 : 0; this.exposure = l.exposure;
-    this.terrain.build(def); this.props.build(def, this.terrain); this.snow.setResort(def); this.rig.setOutfit(def.outfit);
+    this.terrain.build(def); this.props.build(def, this.terrain); this.snow.setResort(def, this.terrain); this.rig.setOutfit(def.outfit);
     const yEnd = this.terrain.at(def.length).y; U.uSea.value.set(yEnd - 70, 70, def.weather.sea, 0);
     const w = def.weather.wind; this.wind.set(Math.sin(az + 2.2) * w * 9, 0, Math.cos(az + 2.2) * w * 5); this.spray.uWind.value.copy(this.wind).multiplyScalar(0.35);
     this.rider.def = def; this.rider.rails = this.props.rails; this.rider.colliders = this.props.colliders;
@@ -82,23 +97,27 @@ class Game {
   toMenu(i = this.idx) { this.state = 'menu'; this.audio.ctx?.resume?.(); this.input.release(); this.hud.mode('menu'); this.hud.hint(''); this.white = 1; if (i !== this.idx) this.load(i); else this.pick(i); this.attract(); this.frameView(); }
   placeRider(s, v) { const r = this.rider; r.reset(s, v); r.lastRail = null; r.events.length = 0; this.trails.reset(); this.spray.reset(); this.rig.snap(); this.acc = 0; this.rp.copy(r.pos); this.rq.copy(r.q); this.chase.snap(r, r.pos); this.cut = true; }
   start() {
-    this.flushPick(); this.input.release(); this.audio.start(); this.audio.play('go'); this.auto = null; this.state = 'play'; this.hud.mode('play'); this.frameView(); this.score = this.newScore(); this.placeRider(9, 9); this.white = 0.9; this.runT = 0; this.doneT = 0; this.canvas.focus?.();
-    const seen = store.get('runs', 0); store.set('runs', seen + 1); this.tips = seen < 3 ? (this.input.device === 'touch' ? [[1, 'Drag left and right to carve'], [7, 'Hold Pop, let go at the lip of a jump'], [14, 'In the air: drag to spin or flip, hold Grab'], [22, 'Hold Boost to burn flow for speed']] : [[1, 'A and D to carve. Hold the edge, then switch.'], [8, 'Hold Space to load up, let go at the lip of a jump'], [15, 'In the air: A D spin, W S flip, J K L grab'], [23, 'Shift burns flow for speed']]) : [];
+    this.flushPick(); this.input.release('jump'); this.audio.start(); this.audio.play('go'); this.auto = null; this.state = 'play'; this.hud.mode('play'); this.frameView(); this.score = this.newScore(); this.placeRider(9, 9); this.white = 0.9; this.runT = 0; this.doneT = 0; this.canvas.focus?.();
+    const seen = store.get('runs', 0); store.set('runs', seen + 1); this.tips = seen < 3 ? (this.input.device === 'touch' ? [[1, 'Drag left and right to carve'], [7, 'Hold Pop, let go at the lip of a jump'], [14, 'In the air: drag to spin or flip, hold Grab'], [22, 'Hold Boost to burn flow for speed']] : this.input.device === 'pad' ? [[1, 'Left stick to carve. Hold the edge, then switch.'], [8, 'Hold A to load up, let go at the lip of a jump'], [15, 'In the air: stick to spin or flip, X Y B to grab'], [23, 'Right trigger burns flow for speed']] : [[1, 'A and D to carve. Hold the edge, then switch.'], [8, 'Hold Space to load up, let go at the lip of a jump'], [15, 'In the air: A D spin, W S flip, J K L grab'], [23, 'Shift or E burns flow for speed']]) : [];
   }
-  togglePause() { if (this.state === 'play') { this.state = 'pause'; this.input.release(); this.hud.pause(); this.audio.ctx?.suspend?.(); } else if (this.state === 'pause') { this.state = 'play'; this.hud.mode('play'); this.audio.ctx?.resume?.(); this.lastT = performance.now(); } }
+  togglePause() { if (this.state === 'play') { this.state = 'pause'; this.input.release('jump'); this.hud.pause(); this.audio.ctx?.suspend?.(); } else if (this.state === 'pause') { this.state = 'play'; this.input.release('jump'); this.hud.mode('play'); this.audio.ctx?.resume?.(); this.lastT = performance.now(); } }
   toggleMute() { this.audio.start(); this.audio.setMuted(!this.audio.muted); store.set('muted', this.audio.muted); this.hud.setOptions(this.audio.muted, this.qName); }
   cycleQuality() { const k = Object.keys(QUALITY); this.setQuality(k[(k.indexOf(this.qName) + 1) % k.length]); }
-  setQuality(n, auto) { this.qName = n; const Q = QUALITY[n]; store.set(auto ? 'autoQuality' : 'quality', n); this.snow.setGrid(Q.grid); this.pipe.samples = Q.samples; this.spray.scale = Q.spray; this.scale = auto ? 0.7 : 1; this.fn = 0; this.probe = null; this.resize(true); this.hud.setOptions(this.audio.muted, n); }
+  setQuality(n, auto) { this.qName = n; const Q = QUALITY[n]; store.set(auto ? 'autoQuality' : 'quality', n); this.snow.setGrid(Q.grid, Q.crags); this.pipe.samples = Q.samples; this.spray.scale = Q.spray; this.scale = auto && !DESK ? 0.7 : 1; this.fn = 0; this.probe = null; this.resize(true); this.hud.setOptions(this.audio.muted, n); }
+  /** Esc keeps pausing in full screen where the browser lets us have it; holding it still leaves. */
+  fullscreen() { const d = document; if (d.fullscreenElement) { this.leaving = true; d.exitFullscreen?.(); } else d.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.then(() => navigator.keyboard?.lock?.(['Escape'])).catch(() => {}); }
   key(c, e) {
-    if (c === 'KeyM') this.toggleMute();
-    if (this.state === 'menu') { const d = c === 'ArrowDown' || c === 'KeyS' || c === 'PadR' ? 1 : c === 'ArrowUp' || c === 'KeyW' || c === 'PadL' ? -1 : 0; if (d) { this.audio.play('ui'); this.pick((this.idx + d + RESORTS.length) % RESORTS.length); } if (c === 'PadA' || (c === 'Enter' && !(document.activeElement instanceof HTMLButtonElement)) || (c === 'Space' && !(document.activeElement instanceof HTMLButtonElement))) this.start(); return; }
+    if (c === 'KeyM') this.toggleMute(); if (c === 'KeyF') this.fullscreen();
+    if (this.state === 'menu') { const d = c === 'ArrowDown' || c === 'KeyS' || c === 'PadR' ? 1 : c === 'ArrowUp' || c === 'KeyW' || c === 'PadL' ? -1 : 0; if (d) { this.audio.play('ui'); this.pick((this.idx + d + RESORTS.length) % RESORTS.length); } const f = document.activeElement, on = f instanceof HTMLButtonElement, picked = f?.classList.contains('run') && +f.dataset.i === this.idx; if (c === 'PadA' || ((c === 'Enter' || c === 'Space') && (!on || picked))) { e?.preventDefault(); this.start(); } return; }
     if (c === 'Escape') { if (this.state === 'done') this.toMenu(); else this.togglePause(); }
     if (c === 'KeyR' && this.state !== 'menu') this.start();
-    if (c === 'PadA' && this.state === 'done') this.start(); if (c === 'PadB' && this.state !== 'play') this.toMenu();
+    if (c === 'PadA') { if (this.state === 'done') this.start(); else if (this.state === 'pause') this.togglePause(); } if (c === 'PadB' && this.state !== 'play') this.toMenu();
   }
 
   resize(force) {
-    const w = this.canvas.clientWidth || innerWidth || 1280, h = this.canvas.clientHeight || innerHeight || 720, dpr = Math.min(devicePixelRatio || 1, 2), cap = QUALITY[this.qName].px; let k = dpr * this.scale; k = Math.min(k, Math.sqrt(cap / (w * h)));
+    const w = this.canvas.clientWidth || innerWidth || 1280, h = this.canvas.clientHeight || innerHeight || 720, dpr = (this.dpr = devicePixelRatio || 1), k = Math.min(dpr, DESK ? 4 : 2, Math.sqrt(QUALITY[this.qName].px / (w * h))) * this.scale;
+    this.floor = clamp(Math.sqrt(9e5 * this.scale * this.scale / (w * h * k * k)), 0.3, 0.5); // never below about 720p
+    document.documentElement.style.setProperty('--ui', clamp(Math.min(w / 1920, h / 1080), 1, 4).toFixed(3)); // lettering keeps its share of a big screen
     const W = Math.max(320, Math.round(w * k)), Hh = Math.max(200, Math.round(h * k)); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     if (!force && this.pipe.w === W && this.pipe.h === Hh) return; this.renderer.setSize(W, Hh, false); this.pipe.resize(W, Hh);
   }
@@ -167,7 +186,7 @@ class Game {
     const r = this.rider, play = this.state === 'play'; if (this.auto) this.drive(this.inp); else { this.input.air = r.mode === 'air'; this.input.read(this.inp); }
     if (r.finished) Object.assign(this.inp, { steer: 0, up: 0, down: this.doneT > 0.35 ? 1 : 0, jump: false, boost: false, grab: null });
     if (this.testInput) Object.assign(this.inp, this.testInput(this) || {});
-    this.acc += dt; let n = 0; while (this.acc >= H && n < 12) { r.step(H, this.inp); this.acc -= H; n++; this.contact(H); } if (n === 12) this.acc = 0;
+    this.acc += dt; let n = 0; while (this.acc >= H && n < 12) { r.step(H, this.inp); this.acc -= H; n++; this.contact(H); } if (n === 12) this.acc = 0; if (n) this.input.taps.clear();
     const a = this.acc / H; this.rp.copy(r.prevPos).lerp(r.pos, a); this.rq.copy(r.prevQ).slerp(r.q, a);
     this.events(); this.spray.uRiderP.value.copy(this.rp).addScaledVector(r.n, 0.75); this.spraying(dt);
     if (play) {
@@ -192,7 +211,8 @@ class Game {
 
   frame(t) { let dt = (t - this.lastT) / 1000; this.lastT = t; if (!(dt > 0)) return; this.tick(Math.min(dt, 0.05), dt); }
   tick(dt, raw = dt) {
-    const r = this.rider, paused = this.state === 'pause'; if (paused) { this.draw(0.016, true); this.audio.update(r, false); if (this.input.on) this.input.read(this.inp); return; }
+    const r = this.rider, paused = this.state === 'pause', play = this.state === 'play'; if (this.input.playing !== play) this.input.setPlaying(play); if (this.state === 'menu') { this.input.taps.clear(); this.input.read(this.idle || (this.idle = {})); } // a pad has no key events: ask it
+    if (paused) { if (this.pipe.stale || this.time !== this.stillT || !(++this.stillN % 15)) { this.stillT = this.time; this.stillN = 0; this.pipe.stale = false; this.draw(0.016, true); } this.audio.update(r, false); this.input.taps.clear(); this.input.read(this.inp); return; }
     this.time += dt; U.uTime.value = this.time; this.spray.update(this.time);
     this.simulate(dt); this.white = Math.max(0, this.white - dt * 2.2);
     this.rig.update(dt, r, this.rp, this.rq, this.wind); if (this.auto && this.state === 'menu') this.menuCam(dt); else this.chase.update(dt, r, this.rp, this.terrain);
@@ -202,19 +222,19 @@ class Game {
   draw(dt, still) {
     const c = this.camera, r = this.rider, p = this.rp; this.renderer.info.reset();
     if (!still) { this.camV.copy(c.position).sub(this.lastCam).divideScalar(Math.max(dt, 1e-3)); if (this.cut || this.camV.length() > 90) this.camV.copy(r.vel); this.lastCam.copy(c.position); this.trails.update(p.x, -p.z); this.flakes.update(dt, this.wind, Math.max(this.def.weather.snow * QUALITY[this.qName].snow / 6000, smooth(20, 34, r.speed) * 0.10), this.camV); }
-    this.spray.update(this.time); const f = this.camera.position, fx = lerp(p.x, f.x, 0.25), fs = -lerp(p.z, f.z, 0.25); this.snow.update(c, fx, fs, this.terrain); this.props.update(-p.z, -f.z, this.time, this.wind);
-    this.pipe.shadows([...this.rig.casters, ...this.props.casters], p); 
+    this.spray.update(this.time); const f = this.camera.position, fx = lerp(p.x, f.x, 0.25), fs = -lerp(p.z, f.z, 0.25); this.snow.update(c, fx, fs, this.terrain, this.trails); this.pipe.aim(p); this.props.update(c, this.pipe.shadowCam, this.time, this.wind);
+    this.pipe.shadows();
     this.pipe.render(this.scene, c, dt, { blur: still ? 0 : 0.62, exposure: this.exposure, rush: this.state === 'play' ? smooth(22, 40, r.speed) * 0.7 + (r.boosting ? 0.6 : 0) : 0, white: this.white * this.white, bloom: this.def.light.night ? 0.8 : 0.5, cut: this.cut }); this.cut = false;
   }
   lowable() { return this.qName !== 'Low' && !store.get('quality', null); } // only step in where nobody has picked a setting
   adapt(raw) { // drop internal resolution if the GPU can't hold ~50 fps
-    if (document.hidden || raw > 0.4) { this.ft = null; this.fn = 0; return; }
-    this.ft = this.ft == null ? raw : lerp(this.ft, raw, 0.04); this.fn = (this.fn || 0) + 1; if (this.fn < 100) return;
+    if (document.hidden || raw > 0.4) { this.fn = 0; return; } if (devicePixelRatio !== this.dpr) this.resize(); // dragged to a monitor with other scaling
+    if (!this.fn) this.span = 0; this.fn++; this.span += raw; this.ft = this.fn === 1 ? raw : lerp(this.ft, raw, Math.max(0.04, 1 / this.fn)); if (this.fn < 100 && (this.span < 1.4 || this.fn < 10)) return;
     const set = (v) => { this.scale = v; this.fn = 0; this.resize(); };
     // a drop that bought nothing means the frame rate is capped elsewhere (browser, battery saver): undo it and leave it
     if (this.probe) { const { ft, scale } = this.probe; this.probe = null; if (this.ft > ft * 0.94) { if (this.ft > 1 / 27 && this.lowable()) { this.setQuality('Low', true); return; } this.capped = this.time + 45; set(scale); return; } }
-    if (this.ft > 1 / 48 && this.scale > 0.5 && this.time > (this.capped || 0)) { this.probe = { ft: this.ft, scale: this.scale }; set(Math.max(0.5, this.scale * clamp(Math.sqrt(1 / 58 / this.ft), 0.62, 0.85))); }
-    else if (this.ft > 1 / 40 && this.scale <= 0.5 && this.lowable()) this.setQuality('Low', true);
+    if (this.ft > 1 / 48 && this.scale > this.floor + 0.005 && this.time > (this.capped || 0)) { this.probe = { ft: this.ft, scale: this.scale }; set(Math.max(this.floor, this.scale * clamp(Math.sqrt(1 / 58 / this.ft), 0.4, 0.85))); }
+    else if (this.ft > 1 / 40 && this.scale <= this.floor + 0.005 && this.lowable()) this.setQuality('Low', true);
     else if (this.ft < 1 / 58 && this.scale < 1 && this.fn > 900) set(Math.min(1, this.scale * 1.12));
   }
 }

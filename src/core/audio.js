@@ -20,7 +20,7 @@ export class Audio {
   setMuted(m) { this.muted = m; if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.85, this.ctx.currentTime, 0.03); }
   setTrack(t) { this.track = t; this.step = 0; if (this.ctx) this.next = Math.max(this.next, this.ctx.currentTime + 0.05); }
   update(r, playing) {
-    const c = this.ctx; if (!c) return; const t = c.currentTime, set = (p, v, k = 0.05) => p.setTargetAtTime(v, t, k);
+    const c = this.ctx; if (!c) return; const t = c.currentTime, set = (p, v, k = 0.05) => { if (Math.abs(v - (p.aim ?? 1e9)) <= Math.abs(v) * 0.004) return; p.aim = v; p.setTargetAtTime(v, t, k); };
     const sp = playing ? r.speed : 0, g = r.mode === 'ground' && playing, a = r.mode === 'air' && playing, sn = clamp(sp / 34);
     set(this.wind.g, 0.02 + 0.20 * sn * sn + (a ? 0.05 : 0), 0.12); set(this.wind.f, 260 + 760 * sn + (a ? 220 : 0), 0.12); set(this.air.g, 0.05 * sn * sn, 0.15);
     const bite = g ? clamp(Math.abs(r.edge) * sp * 0.030 + Math.abs(r.vR) * 0.075 + r.brake * sp * 0.05) : 0;

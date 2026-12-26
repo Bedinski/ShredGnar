@@ -91,6 +91,7 @@ export class Terrain {
     this.gradRT = rt(MAP_W, MAP_L, THREE.RGFormat, THREE.HalfFloatType, THREE.LinearFilter);
     this.shadeRT = rt(MAP_W, MAP_L, THREE.RGBAFormat, THREE.UnsignedByteType, THREE.LinearFilter);
     this.farRT = rt(FAR_DIM, FAR_DIM, THREE.RGBAFormat, THREE.FloatType, THREE.NearestFilter);
+    this.farGradRT = rt(FAR_DIM, FAR_DIM, THREE.RGFormat, THREE.HalfFloatType, THREE.LinearFilter);
 
     this.H = new Float32Array(MAP_W * MAP_L);
     this.far = new Float32Array(FAR_DIM * FAR_DIM);
@@ -126,6 +127,7 @@ export class Terrain {
         vec2 g=texture(uGrad,gl_FragCoord.xy/uMapDim).rg; 
         float lap=0.; for(int i=0;i<4;i++){ float a=float(i)*1.5708; vec2 o=vec2(cos(a),sin(a)); lap+=heightLin(xs+o*1.6)-h+.12; }
         gl_FragColor=vec4(sat(k*.5+.5), 1., 1.-sat(ao*.42), sat(.5-lap*.55)); }`, U);
+    this.mFarGrad = mat('uniform sampler2D uCoarse; void main(){ gl_FragColor=vec4(texelFetch(uCoarse,ivec2(gl_FragCoord.xy),0).yz,0.,1.); }', U);
     // prop shadow stamps multiply into the green channel only
     this.mStamp = new THREE.ShaderMaterial({
       vertexShader: `${COMMON_GLSL} attribute vec4 aA; attribute vec4 aB; varying vec2 vP; varying vec4 vB;
@@ -154,6 +156,7 @@ export class Terrain {
     U.uGrad.value = this.gradRT.texture;
     U.uShade.value = this.shadeRT.texture;
     U.uCoarse.value = this.farRT.texture;
+    U.uCoarseG.value = this.farGradRT.texture;
     U.uMap.value.set(ORG_X, ORG_S, CELL, 0);
     U.uMapDim.value.set(MAP_W, MAP_L);
     this._s = { h: 0, x: 0, y: 1, z: 0 };
@@ -214,10 +217,11 @@ export class Terrain {
   }
 
   /** Centre line sample: {c, w, y, tan} at distance s. */
-  at(s) {
+  at(s, out = {}) {
     const f = clamp(s - PATH_S0, 0, PATH_N - 2), i = Math.floor(f), t = f - i, p = this.path;
     const o = i * 4;
-    return { c: lerp(p[o], p[o + 4], t), w: lerp(p[o + 1], p[o + 5], t), y: lerp(p[o + 2], p[o + 6], t), tan: p[o + 4] - p[o] };
+    out.c = lerp(p[o], p[o + 4], t); out.w = lerp(p[o + 1], p[o + 5], t); out.y = lerp(p[o + 2], p[o + 6], t); out.tan = p[o + 4] - p[o];
+    return out;
   }
 
   build(def) {
@@ -266,6 +270,7 @@ export class Terrain {
     gl.readPixels(0, 0, FAR_DIM, FAR_DIM, gl.RGBA, gl.FLOAT, fb);
     for (let i = 0; i < this.far.length; i++) this.far[i] = fb[i * 4];
 
+    this.pass(this.mFarGrad, this.farGradRT, 1);
     this.pass(this.mGrad, this.gradRT, 4);
     this.pass(this.mShade, this.shadeRT, 12);
     r.setRenderTarget(null);

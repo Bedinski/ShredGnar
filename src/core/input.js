@@ -1,25 +1,34 @@
 // Keyboard, gamepad and touch folded into one state the physics can read.
 const GRAB_KEYS = { KeyJ: 'indy', KeyK: 'melon', KeyL: 'method', KeyU: 'mute', KeyI: 'stale', KeyO: 'nose', KeyP: 'tail', KeyZ: 'indy', KeyX: 'melon', KeyC: 'method' };
+const LEFT = ['ArrowLeft', 'KeyA'], RIGHT = ['ArrowRight', 'KeyD'], UP = ['ArrowUp', 'KeyW'], DOWN = ['ArrowDown', 'KeyS'];
+const PAD_KEYS = [[9, 'Escape'], [0, 'PadA'], [1, 'PadB'], [14, 'PadL'], [15, 'PadR'], [12, 'PadL'], [13, 'PadR'], [8, 'KeyR']];
 const STICK = 46; // thumb travel, in CSS px, from centre to a full carve
 export class Input {
   constructor(el) {
-    this.keys = new Set(); this.on = {}; this.touch = { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null }; this.pad = null; this.prevPad = {}; this.device = 'keys';
+    this.keys = new Set(); this.taps = new Set(); this.at = {}; this.seq = 0; this.playing = false; this.on = {}; this.touch = { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null }; this.pad = null; this.prevPad = {}; this.device = 'keys';
     addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code) && !(e.target instanceof HTMLInputElement)) e.preventDefault();
-      if (e.repeat) return; this.keys.add(e.code); this.use('keys'); this.on.key?.(e.code, e);
+      if (e.ctrlKey || e.altKey || e.metaKey) return; // Ctrl+R and friends belong to the browser
+      // Tab and Space only belong to the game mid-run; in the menus they move between buttons and press them
+      if (e.code.startsWith('Arrow') || (e.code === 'Tab' && this.playing) || (e.code === 'Space' && (this.playing || !(e.target instanceof HTMLButtonElement)))) e.preventDefault();
+      if (e.repeat) return; this.keys.add(e.code); this.taps.add(e.code); this.at[e.code] = ++this.seq; this.use('keys'); this.on.key?.(e.code, e);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     const away = () => { this.release(); this.on.blur?.(); };
     addEventListener('blur', away); document.addEventListener('visibilitychange', () => { if (document.hidden) away(); this.on.visible?.(!document.hidden); });
     addEventListener('touchstart', () => this.use('touch'), { passive: true, capture: true }); // also lets :active work on iOS
-    addEventListener('contextmenu', (e) => { if (this.device === 'touch') e.preventDefault(); });
+    addEventListener('contextmenu', (e) => { if (this.device === 'touch' || this.playing) e.preventDefault(); });
+    addEventListener('mousemove', () => this._cursor());
     this._touch(el);
     if (Input.touchFirst()) this.use('touch');
   }
   /** On-screen controls follow whatever was used last, so a paired pad or keyboard clears them. */
-  use(d) { if (this.device !== d) { this.device = d; document.body.classList.toggle('touch', d === 'touch'); if (d !== 'touch') this.release(true); } }
-  /** Let go of everything: the page lost focus, paused or rotated under the player's thumbs. */
-  release(touchOnly) { if (!touchOnly) this.keys.clear(); Object.assign(this.touch, { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null }); document.querySelectorAll('#pads .down').forEach((b) => b.classList.remove('down')); this._endStick?.(); }
+  use(d) { if (this.device !== d) { this.device = d; for (const c of ['touch', 'pad']) document.body.classList.toggle(c, d === c); if (d !== 'touch') this.release('touch'); } }
+  /** Mid-run the mouse pointer is only in the way, so it goes once it has been still for a moment. */
+  setPlaying(on) { this.playing = on; this._cursor(); }
+  _cursor() { document.body.classList.remove('idle'); clearTimeout(this.idleT); if (this.playing) this.idleT = setTimeout(() => document.body.classList.add('idle'), 1200); }
+  /** Let go of everything: the page lost focus or rotated under the player's thumbs. `what`: 'touch' leaves the
+   *  keyboard alone; 'jump' keeps keys that are still physically down, so a held carve survives a restart or a pause. */
+  release(what) { if (what !== 'touch') { this.taps.clear(); if (what === 'jump') this.keys.delete('Space'); else this.keys.clear(); this.hush = true; } Object.assign(this.touch, { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null }); document.querySelectorAll('#pads .down').forEach((b) => b.classList.remove('down')); this._endStick?.(); }
   static touchFirst() { return navigator.maxTouchPoints > 0 && !!window.matchMedia?.('(pointer: coarse)').matches; }
   _touch(el) {
     // A stick that appears under the thumb. Its centre trails the thumb once the
@@ -52,17 +61,21 @@ export class Input {
     for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(n, () => { this.touch[prop] = off; el.classList.remove('down'); });
   }
   read(out) {
-    const k = this.keys, h = (...c) => c.some((x) => k.has(x));
-    let steer = (h('ArrowRight', 'KeyD') ? 1 : 0) - (h('ArrowLeft', 'KeyA') ? 1 : 0), up = h('ArrowUp', 'KeyW') ? 1 : 0, down = h('ArrowDown', 'KeyS') ? 1 : 0, jump = h('Space'), boost = h('ShiftLeft', 'ShiftRight'), grab = null;
-    for (const c in GRAB_KEYS) if (k.has(c)) grab = GRAB_KEYS[c];
+    // a key counts as down until a physics step has seen it (`taps` is cleared there), so quick taps never fall between frames
+    const k = this.keys, q = this.taps, has = (c) => k.has(c) || q.has(c), t0 = (cs) => { let m = 0; for (const c of cs) if (has(c) && this.at[c] > m) m = this.at[c]; return m; };
+    // with both directions down the newer press wins: rolling from A to D swaps edges with no dead spot between
+    const l = t0(LEFT), r = t0(RIGHT), u = t0(UP), d = t0(DOWN);
+    let steer = r > l ? 1 : l > r ? -1 : 0, up = u > d ? 1 : 0, down = d > u ? 1 : 0, jump = has('Space'), boost = has('ShiftLeft') || has('ShiftRight') || has('KeyE'), grab = null, gt = 0;
+    for (const c in GRAB_KEYS) if (has(c) && this.at[c] > gt) { gt = this.at[c]; grab = GRAB_KEYS[c]; }
     const t = this.touch; steer += t.steer; up = Math.max(up, t.up); down = Math.max(down, t.down); jump ||= t.jump; boost ||= t.boost; grab ||= t.grab;
-    const p = [...(navigator.getGamepads?.() || [])].find((q) => q && q.connected);
+    const ps = navigator.getGamepads?.() || []; let p = null; for (const g of ps) if (g?.connected && (g.mapping === 'standard' || (!p && g.buttons.length > 9))) { p = g; if (g.mapping === 'standard') break; }
     if (p) {
       const dz = (v) => (Math.abs(v) < 0.14 ? 0 : Math.sign(v) * Math.pow((Math.abs(v) - 0.14) / 0.86, 1.25)), b = (i) => p.buttons[i]?.pressed;
       const x = dz(p.axes[0] || 0), y = dz(p.axes[1] || 0); if (x || y || p.buttons.some((q) => q.pressed)) this.use('pad');
       steer += x + (b(15) ? 1 : 0) - (b(14) ? 1 : 0); up = Math.max(up, -y > 0.35 ? -y : 0, b(12) ? 1 : 0); down = Math.max(down, y > 0.35 ? y : 0, b(13) ? 1 : 0, p.buttons[6]?.value || 0);
-      jump ||= b(0); boost ||= b(5) || (p.buttons[7]?.value || 0) > 0.4; if (b(2)) grab = 'indy'; if (b(3)) grab = 'method'; if (b(1)) grab = 'melon'; if (b(4)) grab = 'tail';
-      for (const [i, code] of [[9, 'Escape'], [0, 'PadA'], [1, 'PadB'], [14, 'PadL'], [15, 'PadR'], [8, 'KeyR']]) { if (b(i) && !this.prevPad[i]) this.on.key?.(code); this.prevPad[i] = b(i); }
+      if (!b(0)) this.hush = false; else if (!this.hush) jump = true; boost ||= b(5) || (p.buttons[7]?.value || 0) > 0.4; if (b(2)) grab = 'indy'; if (b(3)) grab = 'method'; if (b(1)) grab = 'melon'; if (b(4)) grab = 'tail';
+      const was = this.prevPad, now = (this.prevPad = {}); for (const [i] of PAD_KEYS) now[i] = b(i); now.u = y < -0.55; now.d = y > 0.55;
+      for (const [i, code] of PAD_KEYS) if (now[i] && !was[i]) this.on.key?.(code); if (!this.playing) { if (now.u && !was.u) this.on.key?.('PadL'); if (now.d && !was.d) this.on.key?.('PadR'); }
     }
     out.steer = Math.max(-1, Math.min(1, steer)); out.up = up; out.down = down; out.jump = !!jump; out.boost = !!boost; out.grab = grab; return out;
   }

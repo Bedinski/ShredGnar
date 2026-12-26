@@ -5,6 +5,7 @@ import { U, NOISE_GLSL } from '../core/shaderlib.js';
 //   R trench depth (m)   G berm height (m)   B loose crumbs 0..1   A scraped/polished 0..1
 // The board writes ribbons into it; the snow mesh displaces and re-lights from it.
 const MAXQ = 160;
+const TILE = 4.8, TN = 64; // snow mesh leaf size, and how many of them the marks wrap over
 
 export class Trails {
   constructor(renderer, res = 2048, size = 80) {
@@ -15,6 +16,9 @@ export class Trails {
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
       wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
     });
+    // a tiny copy of the map that only says "tracks near here", so untouched snow skips the track shading
+    this.seen = new THREE.WebGLRenderTarget(128, 128, { type: THREE.UnsignedByteType, format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping });
+    this.marks = new Int32Array(TN * TN).fill(-1);
     this.res = res;
     this.step = (size / res) * 32;
     this.cx = this.cs = 1e9;
@@ -62,6 +66,12 @@ export class Trails {
       depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true,
       blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     });
+    this.seenMat = this.mat.clone();
+    this.seenMat.uniforms = this.mat.uniforms;
+    this.seenMat.fragmentShader = 'varying vec4 vA, vB; varying vec3 vP; void main(){ gl_FragColor=vec4(vB.w>2.5?0.:1.); }';
+    this.seenClear = this.seenMat.clone();
+    this.seenClear.uniforms = this.mat.uniforms;
+    this.seenClear.blending = THREE.NoBlending;
     this.clearMat = this.mat.clone();
     this.clearMat.uniforms = this.mat.uniforms;
     this.clearMat.blending = THREE.NoBlending;
@@ -72,6 +82,7 @@ export class Trails {
     this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.prev = null;
     U.uDeform.value = this.rt.texture;
+    U.uTracked.value = this.seen.texture;
     U.uDeformC.value.set(0, 0, size);
     U.uDeformRes.value = res;
   }
@@ -80,6 +91,17 @@ export class Trails {
     this.cx = this.cs = 1e9;
     this.prev = null;
     this.n = 0;
+    this.marks.fill(-1);
+  }
+
+  /** Remember which snow-mesh tiles hold tracks, so only those get the dense grid. */
+  _mark(x, s, r) {
+    for (let j = Math.floor((s - r) / TILE); j <= Math.floor((s + r) / TILE); j++) for (let i = Math.floor((x - r) / TILE); i <= Math.floor((x + r) / TILE); i++) this.marks[(j & (TN - 1)) * TN + (i & (TN - 1))] = (j + 2048) * 4096 + i + 2048;
+  }
+  /** Any tracks in the n x n tiles from (i, j)? */
+  tracked(i, j, n) {
+    for (let b = j; b < j + n; b++) for (let a = i; a < i + n; a++) if (this.marks[(b & (TN - 1)) * TN + (a & (TN - 1))] === (b + 2048) * 4096 + a + 2048) return true;
+    return false;
   }
 
   _quad(c, A, B) {
@@ -102,7 +124,8 @@ export class Trails {
       if (d < 0.035) return;
       if (d < 3) {
         cur.along = p.along + d;
-        const eL = o.side < 0 ? 2.6 : 0.5, eR = o.side < 0 ? 0.5 : 2.6;
+        const eL = o.side < 0 ? 2.6 : 1.3, eR = o.side < 0 ? 1.3 : 2.6;
+        this._mark(x, s, 1.2);
         const L0 = p.hw + eL, R0 = p.hw + eR, L1 = o.hw + eL, R1 = o.hw + eR;
         this._quad(
           [p.x - p.rx * L0, p.s - p.rs * L0, -L0, p.x + p.rx * R0, p.s + p.rs * R0, R0,
@@ -116,6 +139,7 @@ export class Trails {
 
   splat(x, s, r, depth, berm, crumbs) {
     const e = r * 2.5;
+    this._mark(x, s, e);
     this._quad([x - e, s - e, -e, x + e, s - e, e, x - e, s + e, -e, x + e, s + e, e],
       [r, depth, berm, -e, r, depth, berm, -e, r, depth, berm, e, r, depth, berm, e], [1, crumbs, 0, 1]);
   }
@@ -138,6 +162,9 @@ export class Trails {
     const r = this.renderer, auto = r.autoClear;
     r.autoClear = false;
     r.setRenderTarget(this.rt);
+    r.render(this.scene, this.cam);
+    this.mesh.material = mat === this.clearMat ? this.seenClear : this.seenMat;
+    r.setRenderTarget(this.seen);
     r.render(this.scene, this.cam);
     r.autoClear = auto;
     this.n = 0;

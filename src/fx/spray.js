@@ -32,7 +32,7 @@ float clearView(vec3 w){ vec3 d=uRiderP-cameraPosition; float L=length(d); d/=L;
   return mix(1.,mix(.10,1.,smoothstep(.45,1.5,r)),(1.-smoothstep(L-.3,L+.5,a))); }
 `;
 
-const CAP = 14000, COLS = 220, ROWS = 14;
+const BLOCK = 256, BLOCKS = 56, CAP = BLOCK * BLOCKS, COLS = 220, ROWS = 14;
 
 export class Spray {
   constructor(scale = 1) {
@@ -44,7 +44,7 @@ export class Spray {
     this._initParticles();
     this._initCurtain();
     this.acc = { puff: 0, crumb: 0, glit: 0, mist: 0 };
-    this.colDist = 0;
+    this.colDist = 0; this.lastT = -9;
     this.lastCol = null;
   }
 
@@ -56,11 +56,20 @@ export class Spray {
     this.aP = mk(); this.aV = mk(); this.aM = mk();
     this.aP.array.fill(-1e4);
     g.setAttribute('aP', this.aP); g.setAttribute('aV', this.aV); g.setAttribute('aM', this.aM);
-    g.instanceCount = CAP;
-    this.head = 0; this.dirtyFrom = 0; this.dirtyN = 0;
+    g.instanceCount = 0;
+    this.block = 0; this.fill = 0; this.sent = 0; // where the next particle goes, and how much of this block the GPU has
+    this.ends = new Float32Array(BLOCKS).fill(-1); // when the last particle in each block dies
     this.pMat = new THREE.ShaderMaterial({
       uniforms: { ...U, uWind: this.uWind, uRiderP: this.uRiderP },
-      vertexShader: `${COMMON_GLSL} ${MOTION} attribute vec4 aP, aV, aM; varying vec2 vUv; varying vec4 vI; varying vec3 vW; varying vec2 vG;
+      vertexShader: `${COMMON_GLSL} ${MOTION} attribute vec4 aP, aV, aM; varying vec2 vUv; varying vec4 vI; varying vec3 vW; varying vec2 vG; varying vec3 vC0,vC1,vC2;
+        // light and fog are the same all over a particle, so they are worked out here, once, as
+        // colour = vC0 + lit*vC1 + thin*vC2; the pixel shader only sculpts the puff
+        // Sun comes from the baked shade only: reading the shadow map in a vertex shader loses the whole
+        // GL context under ANGLE/D3D11 (seen on NVIDIA and AMD), so never call sunVis or sunMap from here.
+        void shade(vec3 p, int ty){ vec3 V=normalize(cameraPosition-p); vec3 b=bakedShade(vec2(p.x,-p.z)); float vis=smoothstep(.15,.85,b.x)*softBand(b.y,.5,.22); vec3 lamp=lampLight(p,vec3(0.,1.,0.),1.);
+          if(ty==2){ vC0=(uSunCol*3.4+lamp*3.)*(vis*.9+.1); vC1=vC2=vec3(0.); return; }
+          float back=pow(sat(dot(-V,uSunDir)*.5+.5),4.); vec3 sh=mix(uAmb*1.02,uAmb*.72+uSnowSun*.31,vis), li=uAmb*.24+uSnowSun*1.04, sun=uSunCol*vis*back;
+          vec3 fog=applyFog(vec3(0.),p), k=applyFog(vec3(1.),p)-fog; vC0=(sh+sun*.04+lamp*.8)*k+fog; vC1=(li-sh)*vis*k; vC2=(sun*.55+lamp*.5)*k; }
         void main(){ float age=uTime-aP.w, life=aV.w; float t=age/life; int ty=int(aM.z+.5);
           if(t<0.||t>=1.){ gl_Position=vec4(2.,2.,2.,0.); return; }
           float k= ty==0?2.5: ty==1?.55: ty==2?1.7:3.2; float gr= ty==0?3.1: ty==1?9.8: ty==2?1.0:.7;
@@ -76,27 +85,26 @@ export class Spray {
           vec3 vel=flyV(aV.xyz,age,k,gr); vec2 vs=vec2(dot(vel,R),dot(vel,Up)); float sp=length(vs);
           if(ty==1){ vec2 u=sp>.01?vs/sp:vec2(1.,0.); float st=1.+min(sp*.10,1.6)*step(.011,ab); q=u*q.x*st+vec2(-u.y,u.x)*q.y; }
           else if(ty==0){ vec2 u=sp>.01?vs/sp:vec2(1.,0.); float st=1.+min(sp*.065,.85); q=u*q.x*st+vec2(-u.y,u.x)*q.y/sqrt(st); vUv=q/st; }
-          vW=p; vec3 wp=p+(R*q.x+Up*q.y)*s; vG=vec2(wp.y-gh,s); vI=vec4(t,aM.y,float(ty),aM.w);
+          vW=p; shade(p,ty); vec3 wp=p+(R*q.x+Up*q.y)*s; vG=vec2(wp.y-gh,s); vI=vec4(t,aM.y,float(ty),aM.w);
           gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.); }`,
-      fragmentShader: `${COMMON_GLSL} ${SNOW_LIGHT} ${CLEAR} varying vec2 vUv; varying vec4 vI; varying vec3 vW; varying vec2 vG;
-        void main(){ float t=vI.x, sd=vI.y; int ty=int(vI.z+.5); float r=length(vUv); vec3 V=normalize(cameraPosition-vW);
+      fragmentShader: `${COMMON_GLSL} ${CLEAR} varying vec2 vUv; varying vec4 vI; varying vec3 vW; varying vec2 vG; varying vec3 vC0,vC1,vC2;
+        void main(){ float t=vI.x, sd=vI.y; int ty=int(vI.z+.5); float r=length(vUv);
           vec3 R=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]), Up=vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]);
-          float vis=sunVis(vW,vec3(0.,1.,0.));
           if(ty==1){ float a=1.-smoothstep(.62,.95,r); if(a<.02) discard; float l=softBand(dot(vec2(dot(uSunDir,R),dot(uSunDir,Up)),vUv)+.35,.1,.18);
-            vec3 c=airSnow(l,.25,vW,V,vis); a*=vI.w; gl_FragColor=vec4(applyFog(c,vW)*a,a); return; }
+            vec3 c=vC0+vC1*l+vC2*.25; a*=vI.w; gl_FragColor=vec4(c*a,a); return; }
           if(ty==2){ float tw=pow(.5+.5*sin(uTime*(9.+sd*14.)+sd*80.),10.); vec2 q=abs(vUv); float a=max(0.,1.-r*1.5)+.55*max(0.,1.-q.x*9.-q.y)+.55*max(0.,1.-q.y*9.-q.x);
-            a*=tw*(1.-t)*vI.w*(vis*.9+.1); vec3 c=(uSunCol*3.4+lampLight(vW,vec3(0.,1.,0.),1.)*3.)*a; gl_FragColor=vec4(c,0.); return; }
+            a*=tw*(1.-t)*vI.w; gl_FragColor=vec4(vC0*a,0.); return; }
           if(r>1.35) discard;
           vec2 q=vUv*.17+vec2(sd*7.13,sd*3.71); vec4 n=texture(uNoise,q+vec2(0.,-t*.035)); vec4 n2=texture(uNoise,q*2.7+t*.05);
           float bill=n.b*.62+n2.b*.38; float body=1.-r*r*.92;
           if(ty==3){ float a=smoothstep(0.,.9,body*.8+(bill-.5)*.9-t*.55)*vI.w*(1.-t)*smoothstep(0.,.12,t); a*=smoothstep(-.02,.5,vG.x/max(vG.y,.2))*clearView(vW); if(a<.004) discard;
-            vec3 c=airSnow(.6,.7,vW,V,vis); gl_FragColor=vec4(applyFog(c,vW)*a,a); return; }
+            gl_FragColor=vec4((vC0+vC1*.6+vC2*.7)*a,a); return; }
           float ero=mix(.06,1.12,pow(t,1.15)); float d=body+(bill-.55)*1.15-ero; float a=smoothstep(0.,.20,d); 
           a*=smoothstep(-.03,.16,vG.x)*vI.w*(1.-smoothstep(.82,1.,t))*clearView(vW+(R*vUv.x+Up*vUv.y)*vG.y); if(a<.01) discard;
           float z=sqrt(max(0.,1.-min(1.,r*r))); vec2 ng=vec2(n2.b-texture(uNoise,q*2.7+t*.05+vec2(.02,0.)).b, n2.b-texture(uNoise,q*2.7+t*.05+vec2(0.,.02)).b)*3.2;
           vec3 F=normalize(cameraPosition-vW); vec3 N=normalize(R*(vUv.x*.9+ng.x)+Up*(vUv.y*.9+ng.y+.25)+F*z*.75);
           float nl=dot(N,uSunDir); float lit=softBand(nl,.08,.13)*.62+softBand(nl,.50,.12)*.38; float thin=1.-smoothstep(.0,.55,d);
-          vec3 c=airSnow(lit,thin,vW,V,vis); gl_FragColor=vec4(applyFog(c,vW)*a,a); }`,
+          gl_FragColor=vec4((vC0+vC1*lit+vC2*thin)*a,a); }`,
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     });
@@ -149,13 +157,26 @@ export class Spray {
   }
 
   add(x, y, z, vx, vy, vz, size, life, type, op, delay = 0) {
-    const i = this.head * 4;
+    if (this.fill === BLOCK) this._nextBlock();
+    const i = (this.block * BLOCK + this.fill++) * 4;
+    this.ends[this.block] = Math.max(this.ends[this.block], this.t + delay + life);
     const P = this.aP.array, V = this.aV.array, M = this.aM.array;
     P[i] = x; P[i + 1] = y; P[i + 2] = z; P[i + 3] = this.t + delay;
     V[i] = vx; V[i + 1] = vy; V[i + 2] = vz; V[i + 3] = life;
     M[i] = size; M[i + 1] = Math.random(); M[i + 2] = type; M[i + 3] = op;
-    this.head = (this.head + 1) % CAP;
-    this.dirtyN++;
+  }
+
+  _nextBlock() {
+    this._send();
+    let b = 0; for (let i = 0; i < BLOCKS; i++) { if (this.ends[i] <= this.t) { b = i; break; } if (this.ends[i] < this.ends[b]) b = i; }
+    this.block = b; this.fill = this.sent = 0; this.ends[b] = -1;
+    this.aP.array.fill(-1e4, b * BLOCK * 4, (b + 1) * BLOCK * 4); this.wiped = true;
+  }
+  _send() {
+    if (this.fill === this.sent && !this.wiped) return;
+    const a = this.block * BLOCK + (this.wiped ? 0 : this.sent), n = this.block * BLOCK + (this.wiped ? BLOCK : this.fill) - a;
+    for (const at of [this.aP, this.aV, this.aM]) { at.addUpdateRange(a * 4, n * 4); at.needsUpdate = true; }
+    this.sent = this.fill; this.wiped = false;
   }
 
   _writeCol(c, P, v0, str, v1, along) {
@@ -171,7 +192,7 @@ export class Spray {
 
   addCol(P, v0, v1, str) {
     this.colDist += this.lastCol ? Math.min(2, Math.hypot(P[0] - this.lastCol[0], P[2] - this.lastCol[2])) : 0;
-    this.lastCol = P;
+    this.lastCol = P; this.lastT = this.t;
     const p4 = [P[0], P[1], P[2], this.t];
     this._writeCol(this.col, p4, v0, str, v1, this.colDist);
     this._writeCol((this.col + 1) % COLS, p4, v0, 0, v1, this.colDist); // separator
@@ -180,6 +201,7 @@ export class Spray {
 
   reset() {
     this.aP.array.fill(-1e4); this.aP.clearUpdateRanges(); this.aP.needsUpdate = true;
+    this.ends.fill(-1); this.block = this.fill = this.sent = 0; this.wiped = false;
     this.c0.array.fill(0); this.c0.clearUpdateRanges(); this.c0.needsUpdate = true;
     this.lastCol = null;
   }
@@ -257,14 +279,10 @@ export class Spray {
 
   update(time) {
     this.t = time;
-    if (!this.dirtyN) return;
-    const n = Math.min(this.dirtyN, CAP), a = (this.head - n + CAP) % CAP;
-    for (const at of [this.aP, this.aV, this.aM]) {
-      if (a + n <= CAP) at.addUpdateRange(a * 4, n * 4);
-      else { at.addUpdateRange(a * 4, (CAP - a) * 4); at.addUpdateRange(0, (a + n - CAP) * 4); }
-      at.needsUpdate = true;
-    }
-    this.dirtyN = 0;
+    this._send();
+    let top = BLOCKS; while (top && this.ends[top - 1] <= time) top--;
+    this.pGeo.instanceCount = top * BLOCK; this.particles.visible = top > 0;
+    this.curtain.visible = time - this.lastT < 1.2;
   }
 }
 
@@ -281,14 +299,14 @@ export class Snowfall {
     this.u = { uVel: { value: new THREE.Vector3() }, uOff: { value: new THREE.Vector3() }, uCamV: { value: new THREE.Vector3() }, uAmt: { value: 1 } };
     this.mat = new THREE.ShaderMaterial({
       uniforms: { ...U, ...this.u },
-      vertexShader: `${COMMON_GLSL} attribute vec4 aR; uniform vec3 uVel,uOff,uCamV; varying vec2 vUv; varying float vA; varying vec3 vW;
+      vertexShader: `${COMMON_GLSL} attribute vec4 aR; uniform vec3 uVel,uOff,uCamV; varying vec2 vUv; varying float vA; varying vec3 vC;
         void main(){ vec3 B=vec3(46.,26.,46.); vec3 p=aR.xyz*B+uOff*(.7+.6*aR.w)+vec3(sin(uTime*.8+aR.x*50.),0.,cos(uTime*.7+aR.y*50.))*.5;
           p=mod(p-cameraPosition,B)-B*.5; float d=length(p); vec3 wp=p+cameraPosition; vec3 rel=(uVel*(.7+.6*aR.w)-uCamV)*.013;
           vec3 toC=normalize(-p); vec3 ax=rel-toC*dot(rel,toC); float L=length(ax); float s=.011+.018*aR.w*aR.w; s*=clamp(d*.11,.55,1.7);
           vec3 u=L>.002?ax/L:vec3(0.,1.,0.); vec3 w=normalize(cross(u,toC)); vUv=position.xy; wp+=u*position.y*(s+L*.5)+w*position.x*s; 
-          vA=smoothstep(1.2,4.,d)*(1.-smoothstep(16.,22.,d))*(s/(s+L*.32)); vW=wp; gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.); }`,
-      fragmentShader: `${COMMON_GLSL} varying vec2 vUv; varying float vA; varying vec3 vW; void main(){ float a=(1.-smoothstep(.3,1.,length(vUv)))*vA; if(a<.01) discard;
-        vec3 c=uAmb*.75+uSunCol*.8+lampLight(vW,vec3(0.,1.,0.),1.); gl_FragColor=vec4(c*a,a); }`,
+          vA=smoothstep(1.2,4.,d)*(1.-smoothstep(16.,22.,d))*(s/(s+L*.32)); vC=uAmb*.75+uSunCol*.8+lampLight(wp,vec3(0.,1.,0.),1.); gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.); }`,
+      fragmentShader: `varying vec2 vUv; varying float vA; varying vec3 vC; void main(){ float a=(1.-smoothstep(.3,1.,length(vUv)))*vA; if(a<.01) discard;
+        gl_FragColor=vec4(vC*a,a); }`,
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     });
     this.mesh = new THREE.Mesh(g, this.mat);

@@ -91,7 +91,7 @@ export class Rider {
   ground(dt, inp) {
     const T = this.terrain, gs = T.sample(this.pos.x, this.s, this.gs), n = this.n.set(gs.x, gs.y, gs.z), v = this.vel;
     const speed = v.length();
-    const p = T.at(this.s), off = smooth(p.w - 1, p.w + 3, Math.abs(this.pos.x - p.c));
+    const p = T.at(this.s, this._p || (this._p = {})), off = smooth(p.w - 1, p.w + 3, Math.abs(this.pos.x - p.c));
     this.powder = damp(this.powder, Math.max(this.def.snow.powder, off * 0.85), 8, dt);
     this.offPiste = off;
     this.tuck = damp(this.tuck, inp.up, 7, dt);

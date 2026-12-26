@@ -94,7 +94,8 @@ function weights(part, x, y) {
   return [B.head, 1, 0, 0, 0, 0];
 }
 
-export function buildRiderGeometry() {
+/** k scales the sculpting cell: 1.3 is still finer than a pixel in play, 2.6 is one shadow-map texel. */
+export function buildRiderGeometry(k = 1.3) {
   const R = REST, C = 0.0165;
   const pants = smin(0.07, ell([0, 0.93, -0.005], [0.17, 0.12, 0.135]), mirror(cone([0.095, 0.88, 0], [0.185, 0.54, 0.02], 0.112, 0.094)), mirror(cone([0.185, 0.54, 0.02], [0.255, 0.23, 0], 0.092, 0.098)), mirror(cone([0.25, 0.24, 0.0], [0.257, 0.2, 0.005], 0.102, 0.108)));
   const torso = flat(cone([0, 0.99, 0], [0, 1.34, 0], 0.172, 0.182), 0, 0.8);
@@ -119,7 +120,7 @@ export function buildRiderGeometry() {
   ];
   const P = [], N = [], I = [], W = [], K = [], X = [];
   for (const [part, f, lo, hi, cell] of list) {
-    const m = surfaceNets(f, lo, hi, cell), o = P.length / 3;
+    const m = surfaceNets(f, lo, hi, cell * k), o = P.length / 3;
     for (let i = 0; i < m.pos.length; i += 3) {
       P.push(m.pos[i], m.pos[i + 1], m.pos[i + 2]); N.push(m.nor[i], m.nor[i + 1], m.nor[i + 2]);
       const w = weights(part, m.pos[i], m.pos[i + 1]);

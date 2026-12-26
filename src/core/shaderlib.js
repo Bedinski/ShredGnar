@@ -30,6 +30,9 @@ export const U = {
   uCoarse: { value: null },
   uPath: { value: null },
   uNoise: { value: null },
+  uNoiseG: { value: null }, // slopes of uNoise.g, baked
+  uNoiseGk: { value: new THREE.Vector2(1, 1) },
+  uCoarseG: { value: null },
   uMap: { value: new THREE.Vector4() }, // origin x, origin s, cell, -
   uMapDim: { value: new THREE.Vector2() },
   uFar: { value: new THREE.Vector4() }, // origin x, origin s, cell, dim
@@ -37,6 +40,7 @@ export const U = {
   uDeform: { value: null },
   uDeformC: { value: new THREE.Vector3(0, 0, 80) }, // centre x, centre s, size
   uDeformRes: { value: 2048 },
+  uTracked: { value: null }, // tiny map: is there a track near here at all?
 
   uShadowMap: { value: null },
   uShadowMat: { value: new THREE.Matrix4() },
@@ -68,6 +72,11 @@ vec4 pathAt(float s){
   float f=clamp(s+1024.,0.,8190.); int i=int(f); float t=f-float(i);
   return mix(texelFetch(uPath,ivec2(i&1023,i>>10),0), texelFetch(uPath,ivec2((i+1)&1023,(i+1)>>10),0), t);
 }
+// the path here and one metre on, sharing the middle sample
+void pathAt2(float s, out vec4 P, out vec4 P2){
+  float f=clamp(s+1024.,0.,8189.); int i=int(f); float t=f-float(i);
+  vec4 a=texelFetch(uPath,ivec2(i&1023,i>>10),0), b=texelFetch(uPath,ivec2((i+1)&1023,(i+1)>>10),0), c=texelFetch(uPath,ivec2((i+2)&1023,(i+2)>>10),0);
+  P=mix(a,b,t); P2=mix(b,c,t); }
 float hF(ivec2 p){ return texelFetch(uHeight, clamp(p,ivec2(0),ivec2(uMapDim)-1),0).r; }
 float heightLin(vec2 xs){ vec2 g=(xs-uMap.xy)/uMap.z-.5; ivec2 i=ivec2(floor(g)); vec2 f=g-floor(g);
   return mix(mix(hF(i),hF(i+ivec2(1,0)),f.x),mix(hF(i+ivec2(0,1)),hF(i+ivec2(1,1)),f.x),f.y); }
@@ -114,18 +123,19 @@ float sunMap(vec3 wp, vec3 n){
   if(r>1.) return 1.;
   vec4 q=uShadowMat*vec4(wp+n*.03,1.); vec3 p=q.xyz*.5+.5; p.z-=.0012;
   float t=1./2048., a=0.;
-  a+=texture(uShadowMap,p)*2.; a+=texture(uShadowMap,p+vec3(t,0,0)); a+=texture(uShadowMap,p-vec3(t,0,0));
-  a+=texture(uShadowMap,p+vec3(0,t,0)); a+=texture(uShadowMap,p-vec3(0,t,0));
+  #define SH(o) textureLod(uShadowMap,p+o,0.)
+  a=SH(vec3(0.))*2.+SH(vec3(t,0,0))+SH(vec3(-t,0,0))+SH(vec3(0,t,0))+SH(vec3(0,-t,0));
   return smoothstep(.12,.88,a/6.);
 }
 // x: terrain shadow, y: prop shadow stamps, z: ambient occlusion
 vec3 bakedShade(vec2 xs){ vec2 uv=(xs-uMap.xy)/(uMap.z*uMapDim); vec3 t=texture(uShade,uv).rgb; float m=fineMask(xs);
   return mix(vec3(1.),t,m); }
-float sunVis(vec3 wp, vec3 n){
-  vec3 b=bakedShade(vec2(wp.x,-wp.z)); float r=length(wp.xz-uShadowC.xz)/uShadowC.w;
+float sunVisB(vec3 wp, vec3 n, vec3 b){
+  float r=length(wp.xz-uShadowC.xz)/uShadowC.w;
   float stamp=softBand(b.y,.5,.22);
   return smoothstep(.15,.85,b.x)*mix(sunMap(wp,n),stamp,smoothstep(.78,.97,r));
 }
+float sunVis(vec3 wp, vec3 n){ return sunVisB(wp,n,bakedShade(vec2(wp.x,-wp.z))); }
 // Floodlight pools for the night park. Lamps sit in a 1D table indexed by s.
 vec3 lampLight(vec3 wp, vec3 n, float wrap){
   if(uNight<.5) return vec3(0.);
@@ -194,6 +204,9 @@ export function makeNoiseTexture(size = 256) {
     data[o + 2] = 255 * Math.min(1, Math.max(0, w * 1.25));
     data[o + 3] = 255 * rnd();
   }
+  return noiseTile(data, size);
+}
+const noiseTile = (data, size) => {
   const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
@@ -202,4 +215,19 @@ export function makeNoiseTexture(size = 256) {
   t.anisotropy = 8;
   t.needsUpdate = true;
   return t;
+};
+
+/** Slopes of the noise tile's G channel, so a shader reads a gradient in one fetch instead of
+ *  differencing three. RG over a short step (snow relief), BA over a wide one (rock faces). */
+export function makeNoiseSlopes(noise) {
+  const n = noise.image.width, src = noise.image.data, G = new Float32Array(n * n), k = [0, 0];
+  for (let i = 0; i < G.length; i++) G[i] = src[i * 4 + 1] / 255;
+  const at = (x, y) => { const xi = Math.floor(x), f = x - xi; const a = G[(y % n) * n + (xi % n)]; return a + (G[(y % n) * n + ((xi + 1) % n)] - a) * f; };
+  const atY = (x, y) => { const yi = Math.floor(y), f = y - yi; const a = G[(yi % n) * n + x]; return a + (G[((yi + 1) % n) * n + x] - a) * f; };
+  const D = new Float32Array(n * n * 4);
+  [0.012, 0.03].forEach((e, c) => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const o = y * n + x, a = (at(x + e * n, y) - G[o]) / e, b = (atY(x, y + e * n) - G[o]) / e; D[o * 4 + c * 2] = a; D[o * 4 + c * 2 + 1] = b; k[c] = Math.max(k[c], Math.abs(a), Math.abs(b)); } });
+  const out = new Uint8Array(D.length);
+  for (let i = 0; i < D.length; i++) out[i] = 128 + Math.round((D[i] / k[(i & 3) >> 1]) * 127);
+  U.uNoiseGk.value.set((k[0] * 255) / 127, (k[1] * 255) / 127);
+  return noiseTile(out, n);
 }

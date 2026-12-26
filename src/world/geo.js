@@ -25,8 +25,8 @@ export class Builder {
   cyl(r0, r1, h, seg = 8, x = 0, y = 0, z = 0) { const g = new THREE.CylinderGeometry(r1, r0, h, seg, 1); g.translate(x, y + h / 2, z); return this.add(g); }
   ball(r, x = 0, y = 0, z = 0, d = 1) { const g = new THREE.IcosahedronGeometry(r, d); g.translate(x, y, z); return this.add(g); }
   /** cylinder between two points */
-  bar(a, b, r, seg = 6) {
-    const A = new THREE.Vector3(...a), D = new THREE.Vector3(...b).sub(A), L = D.length(), g = new THREE.CylinderGeometry(r, r, L, seg, 1);
+  bar(a, b, r, seg = 6, open = false) {
+    const A = new THREE.Vector3(...a), D = new THREE.Vector3(...b).sub(A), L = D.length(), g = new THREE.CylinderGeometry(r, r, L, seg, 1, open);
     g.translate(0, L / 2, 0); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), D.normalize())); g.translate(A.x, A.y, A.z);
     return this.add(g);
   }
@@ -41,18 +41,19 @@ export class Builder {
   }
 }
 
-/** Stylised conifer, unit height. aSnow.x = 1 near the trunk → 0 at the needle tips. */
-export function pineGeometry(layers, spikes, rnd) {
+/** Stylised conifer, unit height. aSnow.x = 1 near the trunk → 0 at the needle tips. `bare`: plain cones, for the far side of the valley. */
+export function pineGeometry(layers, spikes, rnd, bare) {
   const P = [], N = [], C = [], S = [], I = [];
   const put = (x, y, z, nx, ny, nz, c, s, g = 0) => { const l = Math.hypot(nx, ny, nz); P.push(x, y, z); N.push(nx / l, ny / l, nz / l); C.push(c, c, c); S.push(s, g); return P.length / 3 - 1; };
   // trunk
-  const ts = 6, t0 = P.length / 3;
+  const ts = bare ? 3 : 6, t0 = P.length / 3;
   for (let i = 0; i <= ts; i++) { const a = (i / ts) * 6.2832, c = Math.cos(a), s = Math.sin(a); put(c * 0.026, -0.08, s * 0.026, c, 0, s, -1, 0); put(c * 0.018, 0.4, s * 0.018, c, 0, s, -1, 0); }
   for (let i = 0; i < ts; i++) { const a = t0 + i * 2; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   for (let l = 0; l < layers; l++) {
     const f = l / (layers - 1), yb = 0.13 + 0.70 * Math.pow(f, 0.94), hgt = 0.30 * (1 - f * 0.42), R = 0.215 * Math.pow(1 - f, 0.82) + 0.036;
     const n = spikes * 2, tw = rnd() * 6.28, ox = (rnd() - 0.5) * 0.012, oz = (rnd() - 0.5) * 0.012, shade = 0.78 + f * 0.3;
     const top = put(ox, yb + hgt, oz, 0, 1, 0, shade, 1);
+    if (bare) { const m = P.length / 3; for (let i = 0; i <= spikes; i++) { const a = tw + ((i % spikes) / spikes) * 6.2832, c = Math.cos(a), s = Math.sin(a); put(ox + c * R * 0.92, yb, oz + s * R * 0.92, c, 0.5, s, shade * 0.95, 0.12); } for (let i = 0; i < spikes; i++) I.push(top, m + i + 1, m + i); continue; }
     const mid = P.length / 3;
     for (let i = 0; i <= n; i++) { const a = tw + ((i % n) / n) * 6.2832, c = Math.cos(a), s = Math.sin(a), r = R * 0.5; put(ox + c * r, yb + hgt * 0.36, oz + s * r, c, 0.75, s, shade, 0.62); }
     const rim = P.length / 3, jag = Array.from({ length: n }, (_, i) => (i & 1 ? 0.66 : 0.92 + rnd() * 0.2)), dr = Array.from({ length: n }, (_, i) => (i & 1 ? 0.012 : -0.016 - rnd() * 0.02));
@@ -68,16 +69,16 @@ export function pineGeometry(layers, spikes, rnd) {
   return g;
 }
 
-export function birchGeometry(rnd, hi) {
-  const b = new Builder(), segs = hi ? 11 : 4;
+export function birchGeometry(rnd, hi, bare) {
+  const b = new Builder(), segs = hi ? 11 : bare ? 2 : 4;
   let x = 0, z = 0, y = -0.05; const pts = [];
   for (let i = 0; i <= segs; i++) { pts.push([x, y, z]); y += 1.02 / segs; x += (rnd() - 0.5) * 0.035; z += (rnd() - 0.5) * 0.035; }
-  for (let i = 0; i < segs; i++) { const r = 0.017 * (1 - (i / segs) * 0.8); b.paint(i % 3 === 1 && hi ? 0x4a4458 : 0xe9e2ea).at().bar(pts[i], pts[i + 1], r, hi ? 6 : 4); }
+  for (let i = 0; i < segs; i++) { const r = 0.017 * (1 - (i / segs) * 0.8); b.paint(i % 3 === 1 && hi ? 0x4a4458 : 0xe9e2ea).at().bar(pts[i], pts[i + 1], r, hi ? 6 : bare ? 3 : 4, bare); }
   for (let i = 0; i < (hi ? 15 : 6); i++) {
     const f = 0.34 + 0.6 * (i / 15) * (hi ? 1 : 2.5), a = i * 2.4, L = 0.2 * (1.15 - f) + 0.05, k = Math.min(segs, Math.floor(f * segs)), p = pts[k];
     const e = [p[0] + Math.cos(a) * L, p[1] + L * 0.85, p[2] + Math.sin(a) * L];
-    b.paint(0x57506a).at().bar(p, e, 0.0045, 3);
-    b.paint(0xffffff, 1).at(); const g = new THREE.IcosahedronGeometry(L * 0.27, 0); g.scale(1.25, 0.5, 1.25); g.translate(e[0], e[1], e[2]); b.add(g);
+    b.paint(0x57506a).at().bar(p, e, 0.0045, 3, bare);
+    b.paint(0xffffff, 1).at(); const g = bare ? new THREE.OctahedronGeometry(L * 0.3, 0) : new THREE.IcosahedronGeometry(L * 0.27, 0); g.scale(1.25, 0.5, 1.25); g.translate(e[0], e[1], e[2]); b.add(g);
   }
   return b.build();
 }
