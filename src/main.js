@@ -14,12 +14,15 @@ import { Sky } from './world/sky.js';
 import { Spray, Snowfall } from './fx/spray.js';
 import { Rider } from './rider/physics.js';
 import { RiderRig, GRABS } from './rider/rig.js';
+import { Yeti } from './yeti/yeti.js';
 import { Hud, fmt } from './ui/hud.js';
 
 const H = 1 / 120;
 const DESK = !Input.touchFirst(); // a computer: allow every pixel of a 4K screen, where a phone or tablet would only get hot
 const QUALITY = { Low: { grid: 28, samples: 0, px: 1.3e6, spray: 0.45, snow: 1500 }, Medium: { grid: 40, samples: 4, px: DESK ? 3.7e6 : 2.4e6, spray: 0.75, snow: 3000 }, High: { grid: 48, crags: 8, samples: 4, px: DESK ? 8.9e6 : 5e6, spray: 1, snow: 5000 } };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('shredgnar.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('shredgnar.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
+
+const FIVE = [0, 'Ride close past the yeti for a high five'];
 
 class Game {
   constructor() {
@@ -33,12 +36,12 @@ class Game {
     this.qName = store.get('quality', store.get('autoQuality', Input.touchFirst() ? 'Medium' : 'High')); if (!QUALITY[this.qName]) this.qName = 'High'; const Q = QUALITY[this.qName];
     this.pipe = new Pipeline(r); this.pipe.samples = Q.samples;
     this.terrain = new Terrain(r); this.trails = new Trails(r); this.snow = new SnowField(Q.grid, Q.crags); this.sky = new Sky(); this.props = new Props();
-    this.spray = new Spray(Q.spray); this.flakes = new Snowfall(6000); this.rig = new RiderRig(); this.rider = new Rider(this.terrain);
-    this.scene.add(this.snow.group, this.sky.mesh, this.props.group, this.spray.group, this.flakes.mesh, this.rig.group);
-    this.pipe.shadowScene.add(this.rig.shadow, this.props.shadow);
+    this.spray = new Spray(Q.spray); this.flakes = new Snowfall(6000); this.rig = new RiderRig(); this.rider = new Rider(this.terrain); this.yeti = new Yeti(); this.rig.reach = this.yeti.reach;
+    this.scene.add(this.snow.group, this.sky.mesh, this.props.group, this.spray.group, this.flakes.mesh, this.rig.group, this.yeti.group);
+    this.pipe.shadowScene.add(this.rig.shadow, this.props.shadow, this.yeti.shadow);
     this.chase = new ChaseCam(this.camera); this.audio = new Audio(); this.input = new Input(canvas);
     this.inp = { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null };
-    this.best = store.get('best', {}); this.audio.muted = store.get('muted', false); this.idx = clamp(store.get('resort', 0), 0, RESORTS.length - 1);
+    this.best = store.get('best', {}); this.fived = store.get('five', false); this.audio.muted = store.get('muted', false); this.idx = clamp(store.get('resort', 0), 0, RESORTS.length - 1);
     this.hud = new Hud(document.getElementById('ui'), RESORTS, { pick: (i) => { this.audio.start(); this.audio.play('ui'); this.pickSoon(i); }, start: () => this.start(), pause: () => this.togglePause(), menu: () => this.toMenu(), mute: () => this.toggleMute(), quality: () => this.cycleQuality(), full: () => this.fullscreen(), nextResort: () => { this.toMenu((this.idx + 1) % RESORTS.length); } });
     this.input.bindButton(document.getElementById('bJ'), 'jump'); { const G = Object.keys(GRABS); let n = 0; this.input.bindButton(document.getElementById('bG'), 'grab', () => G[n++ % G.length]); } this.input.bindButton(document.getElementById('bB'), 'boost');
     this.input.on.key = (c, e) => this.key(c, e); this.input.on.blur = () => { if (this.state === 'play') this.togglePause(); }; this.input.stick = document.getElementById('stick');
@@ -77,7 +80,7 @@ class Game {
     this.terrain.build(def); this.props.build(def, this.terrain); this.snow.setResort(def, this.terrain); this.rig.setOutfit(def.outfit);
     const yEnd = this.terrain.at(def.length).y; U.uSea.value.set(yEnd - 70, 70, def.weather.sea, 0);
     const w = def.weather.wind; this.wind.set(Math.sin(az + 2.2) * w * 9, 0, Math.cos(az + 2.2) * w * 5); this.spray.uWind.value.copy(this.wind).multiplyScalar(0.35);
-    this.rider.def = def; this.rider.rails = this.props.rails; this.rider.colliders = this.props.colliders;
+    this.rider.def = def; this.rider.rails = this.props.rails; this.rider.colliders = this.props.colliders; this.yeti.build(def, this.terrain, this.props);
     this.audio.setTrack(def.music);
     const T = this.terrain; this.hud.select(i, def, { drop: Math.round(T.at(0).y - T.at(def.length).y), path: (k) => T.at(k * def.length).c }, this.best);
     this.trails.reset(); this.spray.reset();
@@ -95,7 +98,7 @@ class Game {
   pick(i) { if (i === this.idx && this.state === 'menu') { this.hud.select(i, this.def, { drop: Math.round(this.terrain.at(0).y - this.terrain.at(this.def.length).y), path: (k) => this.terrain.at(k * this.def.length).c }, this.best); return; } this.white = 1; this.load(i); this.attract(); }
   attract() { this.placeRider(60 + this.def.length * 0.05, 14); this.auto = { phase: 0, cut: 0, shot: 0 }; }
   toMenu(i = this.idx) { this.state = 'menu'; this.audio.ctx?.resume?.(); this.input.release(); this.hud.mode('menu'); this.hud.hint(''); this.white = 1; if (i !== this.idx) this.load(i); else this.pick(i); this.attract(); this.frameView(); }
-  placeRider(s, v) { const r = this.rider; r.reset(s, v); r.lastRail = null; r.events.length = 0; this.trails.reset(); this.spray.reset(); this.rig.snap(); this.acc = 0; this.rp.copy(r.pos); this.rq.copy(r.q); this.chase.snap(r, r.pos); this.cut = true; }
+  placeRider(s, v) { const r = this.rider; r.reset(s, v); r.lastRail = null; r.events.length = 0; this.trails.reset(); this.spray.reset(); this.rig.snap(); this.acc = 0; this.rp.copy(r.pos); this.rq.copy(r.q); this.chase.snap(r, r.pos); this.yeti.reset(s); this.cut = true; }
   start() {
     this.flushPick(); this.input.release('jump'); this.audio.start(); this.audio.play('go'); this.auto = null; this.state = 'play'; this.hud.mode('play'); this.frameView(); this.score = this.newScore(); this.placeRider(9, 9); this.white = 0.9; this.runT = 0; this.doneT = 0; this.canvas.focus?.();
     const seen = store.get('runs', 0); store.set('runs', seen + 1); this.tips = seen < 3 ? (this.input.device === 'touch' ? [[1, 'Drag left and right to carve'], [7, 'Hold Pop, let go at the lip of a jump'], [14, 'In the air: drag to spin or flip, hold Grab'], [22, 'Hold Boost to burn flow for speed']] : this.input.device === 'pad' ? [[1, 'Left stick to carve. Hold the edge, then switch.'], [8, 'Hold A to load up, let go at the lip of a jump'], [15, 'In the air: stick to spin or flip, X Y B to grab'], [23, 'Right trigger burns flow for speed']] : [[1, 'A and D to carve. Hold the edge, then switch.'], [8, 'Hold Space to load up, let go at the lip of a jump'], [15, 'In the air: A D spin, W S flip, J K L grab'], [23, 'Shift or E burns flow for speed']]) : [];
@@ -168,6 +171,7 @@ class Game {
   events() {
     const r = this.rider, S = this.score, play = this.state === 'play', A = this.audio, snd = play;
     for (const e of r.events) {
+      this.yeti.react(e, r);
       if (e.type === 'land') {
         const p = clamp(e.impact / 9, 0, 1.6); if (e.air > 0.18) { this.spray.burst(r.pos.x, r.pos.y, r.pos.z, r.vel, lerp(0.25, 1.25, clamp(p)) * lerp(0.85, 1.3, r.powder)); this.trails.splat(r.pos.x, r.s, 0.5 + p * 0.3, 0.05 + 0.1 * p * lerp(0.6, 1.3, r.powder), 0.05 + 0.09 * p, 0.9); this.rig.impact(3 + e.impact * 0.62); this.chase.shake(clamp(e.impact / 15) * 0.75); if (snd) A.play('land', clamp(p)); }
         if (!play) continue; S.air = Math.max(S.air, e.air); let { nm, pts } = this.trickName(e); if (e.rail) { nm = [e.rail.name, nm && 'to ' + nm].filter(Boolean).join(' '); pts += 160 + e.rail.t * 230; } if (!nm && e.air > 1.15) nm = e.dist > 38 ? 'Huge air' : 'Air'; if (nm) this.award(nm, pts + e.air * 90, e.clean); else if (e.air > 0.7) { S.total += 50; }
@@ -180,6 +184,20 @@ class Game {
     }
     r.events.length = 0;
   }
+  /** What the yeti got up to, and what it is worth. */
+  yetiEvents() {
+    const y = this.yeti, r = this.rider, S = this.score, A = this.audio, play = this.state === 'play'; for (const e of y.events) {
+      if (e.type === 'voice') { if (play) { const c = this.camera, d = c.position.distanceTo(y.pos), m = c.matrixWorldInverse.elements; A.voice(e.kind, 0.5 * clamp(16 / (d + 6)), ((y.pos.x - c.position.x) * m[0] + (y.pos.z - c.position.z) * m[8]) / Math.max(8, d) * 0.9); } continue; }
+      if (e.type === 'five') { this.spray.burst(e.x, e.y, e.z, r.vel, 0.3); this.chase.shake(0.32); if (play) { A.play('slap'); this.award(e.air ? 'Flying five' : 'High five', e.air ? 700 : 400, false); r.flow = Math.min(1, r.flow + 0.12); store.set('five', this.fived = true); } }
+      else if (e.type === 'bounce') { // off the belly and into the air
+        this.spray.burst(e.x, e.y, e.z, r.vel, 0.8); this.chase.shake(0.5); this.rig.impact(4); r.vel.x = r.vel.x * 0.85 + e.side * 3; r.vel.z *= 0.92; r.vel.y = Math.max(r.vel.y, 0) * 0.4 + 6.2; if (r.mode === 'ground') r.launch(false); if (play) { A.play('boing'); this.award('Belly bounce', 250, false); }
+      } else if (e.type === 'bump') { r.vel.x += e.side * 2.6; this.rig.impact(2.5); this.chase.shake(0.3); this.spray.burst(e.x, e.y, e.z, r.vel, 0.3); if (play) { A.play('boing'); this.hud.note('Yeti bump'); } }
+      else if (e.type === 'over') { if (play) this.award('Over the yeti', 500, false); }
+      else if (e.type === 'hit') { r.vel.multiplyScalar(0.95); this.spray.burst(e.x, e.y, e.z, r.vel, 0.55); this.rig.impact(3.5); this.chase.shake(0.45); if (play) { A.play('land', 0.35); this.hud.trick('Snowballed', '', true); } }
+      else if (e.type === 'dodge' && play) { const n = 80 * S.mult; S.total += n; if (S.mult > 1) S.chain = 1; this.hud.note(`Dodged +${n}`); A.play('near'); }
+    }
+    y.events.length = 0;
+  }
   live() { const r = this.rider; if (r.mode === 'rail') return `${r.railMax > 0.9 ? 'Boardslide' : '50-50'}  ${Math.round((160 + r.railT * 230) / 10) * 10}`; if (r.mode !== 'air' || r.airTime < 0.3) return ''; const d = Math.round(Math.abs(r.spin) / Math.PI) * 180, f = Math.round(Math.abs(r.flip) / 6.283 - 0.15); return [f ? (r.flip > 0 ? 'Backflip' : 'Frontflip') : '', d ? `${d}` : '', r.grab ? GRABS[r.grab].name : ''].filter(Boolean).join(' '); }
 
   simulate(dt) {
@@ -188,11 +206,11 @@ class Game {
     if (this.testInput) Object.assign(this.inp, this.testInput(this) || {});
     this.acc += dt; let n = 0; while (this.acc >= H && n < 12) { r.step(H, this.inp); this.acc -= H; n++; this.contact(H); } if (n === 12) this.acc = 0; if (n) this.input.taps.clear();
     const a = this.acc / H; this.rp.copy(r.prevPos).lerp(r.pos, a); this.rq.copy(r.prevQ).slerp(r.q, a);
-    this.events(); this.spray.uRiderP.value.copy(this.rp).addScaledVector(r.n, 0.75); this.spraying(dt);
+    this.events(); this.yeti.update(dt, this); this.yetiEvents(); this.spray.uRiderP.value.copy(this.rp).addScaledVector(r.n, 0.75); this.spraying(dt);
     if (play) {
       const S = this.score; if (!r.finished) S.time += dt; this.runT += dt; S.top = Math.max(S.top, r.speed); if (r.mode === 'ground' && S.chain > 0) { S.chain = Math.max(0, S.chain - dt / 6); if (S.chain === 0) S.mult = 1; }
       S.shown = Math.abs(S.total - S.shown) < 1 ? S.total : damp(S.shown, S.total, 9, dt);
-      const tip = this.tips.filter((q) => this.runT > q[0] && this.runT < q[0] + 5.2)[0]; if (tip !== this.tip) { this.tip = tip; this.hud.hint(tip ? tip[1] : ''); }
+      const Y = this.yeti, tip = !this.fived && Y.on && Y.act === 'five' && Y.ds > 6 && Y.ds < 85 && !r.finished ? FIVE : this.tips.filter((q) => this.runT > q[0] && this.runT < q[0] + 5.2)[0]; if (tip !== this.tip) { this.tip = tip; this.hud.hint(tip ? tip[1] : ''); }
       if (!r.finished && r.s > this.def.length) { r.finished = true; this.doneT = 0; this.audio.play('go'); } if (r.finished) { this.doneT += dt; if (this.doneT > 2.4) this.finish(); }
     }
   }
@@ -222,7 +240,7 @@ class Game {
   draw(dt, still) {
     const c = this.camera, r = this.rider, p = this.rp; this.renderer.info.reset();
     if (!still) { this.camV.copy(c.position).sub(this.lastCam).divideScalar(Math.max(dt, 1e-3)); if (this.cut || this.camV.length() > 90) this.camV.copy(r.vel); this.lastCam.copy(c.position); this.trails.update(p.x, -p.z); this.flakes.update(dt, this.wind, Math.max(this.def.weather.snow * QUALITY[this.qName].snow / 6000, smooth(20, 34, r.speed) * 0.10), this.camV); }
-    this.spray.update(this.time); const f = this.camera.position, fx = lerp(p.x, f.x, 0.25), fs = -lerp(p.z, f.z, 0.25); this.snow.update(c, fx, fs, this.terrain, this.trails); this.pipe.aim(p); this.props.update(c, this.pipe.shadowCam, this.time, this.wind);
+    this.spray.update(this.time); const f = this.camera.position, fx = lerp(p.x, f.x, 0.25), fs = -lerp(p.z, f.z, 0.25); this.snow.update(c, fx, fs, this.terrain, this.trails); this.pipe.aim(p); this.props.update(c, this.pipe.shadowCam, this.time, this.wind); this.yeti.cull(c, this.props.view, this.props.sun, this.pipe.h);
     this.pipe.shadows();
     this.pipe.render(this.scene, c, dt, { blur: still ? 0 : 0.62, exposure: this.exposure, rush: this.state === 'play' ? smooth(22, 40, r.speed) * 0.7 + (r.boosting ? 0.6 : 0) : 0, white: this.white * this.white, bloom: this.def.light.night ? 0.8 : 0.5, cut: this.cut }); this.cut = false;
   }

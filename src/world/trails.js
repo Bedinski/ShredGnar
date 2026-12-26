@@ -112,12 +112,12 @@ export class Trails {
     for (let i = 0; i < 4; i++) this.pB.set(B, (v + i) * 4);
   }
 
-  /** Break the ribbon (airborne, rail...). */
-  lift() { this.prev = null; }
+  /** Break the ribbon (airborne, rail...). Each thing that leaves tracks keeps its own `slot` with the last point in it. */
+  lift(slot = this) { slot.prev = null; }
 
   /** Extend the ribbon to (x,s). (rx,rs) is the unit vector to the right of travel. */
-  draw(x, s, rx, rs, o) {
-    const p = this.prev;
+  draw(x, s, rx, rs, o, slot = this) {
+    const p = slot.prev;
     const cur = { x, s, rx, rs, hw: o.hw, depth: o.depth, berm: o.berm, along: p ? p.along : 0 };
     if (p) {
       const d = Math.hypot(x - p.x, s - p.s);
@@ -134,7 +134,7 @@ export class Trails {
           [o.side, o.crumbs, o.tilt, 0]);
       }
     }
-    this.prev = cur;
+    slot.prev = cur;
   }
 
   splat(x, s, r, depth, berm, crumbs) {

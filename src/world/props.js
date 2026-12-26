@@ -99,6 +99,8 @@ export class Props {
       return false;
     };
 
+    this.blocked = blocked;
+
     // --- floodlights ------------------------------------------------------
     const B0 = new Builder(); // static scenery, merged
     if (ld.night) {

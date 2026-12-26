@@ -41,7 +41,7 @@ export class RiderRig {
     this.hF = v(0.55, 1.1, 0.2); this.hB = v(-0.55, 1.1, 0.1); this.hFv = v(); this.hBv = v();
     this.root = new THREE.Matrix4(); this.boardM = new THREE.Matrix4();
     this.boardLocal = new THREE.Matrix4();
-    this.centre = v(); this.handDrag = 0; this.handPos = v();
+    this.centre = v(); this.handDrag = 0; this.handPos = v(); this.reach = { p: v(), w: 0 }; // somewhere in the world to put the front hand
     this.t = 0;
     this._pool = Array.from({ length: 80 }, () => v()); this._pi = 0;
     this._L = (x, y, z) => (this._pool[this._pi++] || (this._pool[this._pi - 1] = v())).set(x, y, z); this._C = (a) => this._L(a.x, a.y, a.z);
@@ -224,9 +224,10 @@ export class RiderRig {
       const at = L(...g.at).applyMatrix4(this.boardLocal), hold = g.hand === 'F' ? wF : wB, free = g.hand === 'F' ? wB : wF, s = g.hand === 'F' ? -1 : 1, sh = g.hand === 'F' ? J.shoB : J.shoF;
       hold.lerp(at, smooth(0.1, 0.85, gk)); free.lerp(L(0.30 * s, 0.33, -0.05).add(sh), gk * 0.9);
     }
+    const rc = this.reach.w * (1 - gk); if (rc > 0.01) wF.lerp(C(this.reach.p).applyMatrix4((this._ri || (this._ri = new THREE.Matrix4())).copy(this.root).invert()), rc);
     const follow = (p, vel, tgt, w) => { const n = Math.max(1, Math.ceil(dt / 0.008)), hh = dt / n; for (let i = 0; i < n; i++) { vel.addScaledVector(tgt, w * w * hh).addScaledVector(p, -w * w * hh).multiplyScalar(1 / (1 + 2 * 0.72 * w * hh)); p.addScaledVector(vel, hh); } };
     if (this.first) { this.hF.copy(wF); this.hB.copy(wB); this.hFv.set(0, 0, 0); this.hBv.set(0, 0, 0); }
-    follow(this.hF, this.hFv, wF, gk > 0.4 ? 40 : 17); follow(this.hB, this.hBv, wB, gk > 0.4 ? 40 : 15);
+    follow(this.hF, this.hFv, wF, gk > 0.4 || rc > 0.05 ? 40 : 17); follow(this.hB, this.hBv, wB, gk > 0.4 ? 40 : 15);
     for (const [s, f, tgt] of [[1, 'F', this.hF], [-1, 'B', this.hB]]) {
       const sh = J['sho' + f], ha = J['han' + f].copy(tgt), pole = L(0.25 * s, -0.75, -0.55);
       this._ik(sh, ha, this.L.ua, this.L.fa, pole, J['elb' + f]);

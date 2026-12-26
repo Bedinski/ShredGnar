@@ -48,6 +48,23 @@ export class Audio {
       this.step++; this.next += sx;
     }
   }
+  /** Beats since the track began, as heard now. Null while there is no sound. */
+  beat() { const c = this.ctx; return c?.state === 'running' && this.track ? (this.step - ((this.next - c.currentTime) * this.track.bpm * 4) / 60) / 4 : null; }
+  /** The yeti: a buzzy throat through two vowel resonances. Each syllable is [start, length, pitch from, via, to, vowel from, vowel to]. */
+  voice(kind, vol = 1, pan = 0) {
+    const c = this.ctx; if (!c || vol < 0.02) return; const t0 = c.currentTime, A = [760, 1180], E = [480, 1850], O = [430, 820], OO = [310, 720];
+    if (kind === 'throw') { this._hit(t0, 'bandpass', 900, 1.1, 0.2, 0.5 * vol, this.master); return; }
+    const S = { hey: [[0, 0.42, 165, 250, 205, E, [330, 2150]]], woo: [[0, 0.62, 190, 345, 300, OO, O]], haha: [0, 1, 2, 3].map((i) => [i * 0.145, 0.12, 235 - i * 14, 220 - i * 14, 175 - i * 12, A, A]), aww: [[0, 0.62, 225, 190, 128, A, OO]], ooh: [[0, 0.5, 250, 215, 165, OO, OO]], oof: [[0, 0.2, 175, 130, 92, O, OO]], rawr: [[0, 0.72, 112, 168, 96, O, A, 1]] }[kind];
+    const out = c.createGain(); out.gain.value = vol; if (c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); out.connect(p).connect(this.master); } else out.connect(this.master);
+    for (const [at, d, f0, f1, f2, v0, v1, growl] of S) {
+      const t = t0 + at + 0.01, o = c.createOscillator(), sub = c.createOscillator(), env = c.createGain(), k = 0.95 + Math.random() * 0.1; o.type = 'sawtooth'; sub.type = 'triangle';
+      for (const [q, m] of [[o, k], [sub, k / 2]]) { q.frequency.setValueAtTime(f0 * m, t); q.frequency.linearRampToValueAtTime(f1 * m, t + d * 0.35); q.frequency.linearRampToValueAtTime(f2 * m, t + d); }
+      env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(1, t + Math.min(0.05, d * 0.25)); env.gain.setValueAtTime(1, t + d * 0.55); env.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      if (growl) { const l = c.createOscillator(), a = c.createGain(); l.type = 'square'; l.frequency.value = 27; a.gain.value = 26; l.connect(a); a.connect(o.frequency); a.connect(sub.frequency); l.start(t); l.stop(t + d); }
+      [0, 1].forEach((i) => { const b = c.createBiquadFilter(), g = c.createGain(); b.type = 'bandpass'; b.Q.value = i ? 7 : 4.5; b.frequency.setValueAtTime(v0[i], t); b.frequency.linearRampToValueAtTime(v1[i], t + d * 0.8); g.gain.value = i ? 0.75 : 1.5; o.connect(b).connect(g).connect(env); });
+      const lo = c.createGain(); lo.gain.value = 0.22; sub.connect(lo).connect(env); env.connect(out); o.start(t); sub.start(t); o.stop(t + d + 0.02); sub.stop(t + d + 0.02);
+    }
+  }
   play(name, p = 1) {
     const c = this.ctx; if (!c) return; const t = c.currentTime, o = this.master;
     if (name === 'land') { this._hit(t, 'lowpass', 380, 0.7, 0.24, 0.30 + 0.5 * p, o); this._hit(t, 'bandpass', 1500, 0.5, 0.34, 0.16 + 0.24 * p, o); const k = this._tone(t, 90, 0.2, 0.34 * p + 0.1, 'sine', o); k.frequency.exponentialRampToValueAtTime(38, t + 0.16); }
@@ -56,6 +73,8 @@ export class Audio {
     if (name === 'trick') [0, 4, 7, 9].forEach((n, i) => this._tone(t + i * 0.055, 440 * Math.pow(2, (this.track.root - 45 + this.track.scale[n % 5] + 12 * Math.floor(n / 5)) / 12), 0.24, 0.10 + 0.03 * p, 'triangle', o, 0.5));
     if (name === 'near') { this._hit(t, 'bandpass', 760, 2.4, 0.24, 0.42, o); }
     if (name === 'clink') { this._tone(t, 1870, 0.16, 0.12, 'square', o); this._tone(t, 2790, 0.22, 0.09, 'triangle', o); this._hit(t, 'highpass', 4200, 0.8, 0.08, 0.3, o); }
+    if (name === 'slap') { this._hit(t, 'bandpass', 1450, 0.8, 0.09, 1.1, o); this._hit(t, 'highpass', 3200, 0.6, 0.05, 0.5, o); }
+    if (name === 'boing') { const k = this._tone(t, 150, 0.42, 0.4, 'sine', o); k.frequency.setValueAtTime(130, t); k.frequency.exponentialRampToValueAtTime(330, t + 0.12); k.frequency.exponentialRampToValueAtTime(190, t + 0.4); this._hit(t, 'lowpass', 420, 0.7, 0.2, 0.6, o); }
     if (name === 'ui') this._tone(t, 620, 0.09, 0.12, 'triangle', o);
     if (name === 'go') [0, 7, 12].forEach((n, i) => this._tone(t + i * 0.07, 392 * Math.pow(2, n / 12), 0.35, 0.13, 'triangle', o, 0.6));
   }
