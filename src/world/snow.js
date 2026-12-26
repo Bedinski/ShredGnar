@@ -156,19 +156,20 @@ void main(){
   vec3 alb=vec3(.955,.965,.98);
   if(near>0.){
     float rough=powd*near*(1.-tr*.7);
-    g+=nGrad(xs*vec2(1.,.62),.11,.012)*rough*.42*(1.-smoothstep(.2,.9,px));     // wind-packed swells
+    g+=nGrad(xs*vec2(1.,.62),.042,.012)*rough*.95*(1.-smoothstep(.6,2.4,px));    // pillows
+    g+=nGrad(xs*vec2(1.,.55)+9.1,.13,.012)*rough*.13*(1.-smoothstep(.2,.9,px));  // wind-packed swells
     g+=nGrad(xs*vec2(.8,1.7)+3.7,.45,.014)*rough*.055*(1.-smoothstep(.04,.2,px)); // ripples
     g+=nGrad(xs,1.7,.012)*.012*(1.-smoothstep(.01,.05,px));                      // crystals
     float cr=max(df.b,tr*.3); if(cr>.01) g+=nGrad(xs,3.1,.02)*cr*.05*(1.-smoothstep(.015,.06,px));
     // corduroy
     float cw=d/.135; float cfade=groom*(1.-smoothstep(.16,.48,fw)); float cph=cw*6.28318+(texture(uNoise,xs*.02).g-.5)*2.;
     g+=acr*sin(cph)*.30*cfade; alb*=1.-(.5-.5*cos(cph))*.035*cfade;
-    float lane=d/5.4, lf=fract(lane)-.5; float seam=exp(-pow(lf*5.4/.055,2.)); g+=acr*seam*sign(lf)*.35*groom*(1.-smoothstep(.03,.14,px));
+    float lane=d/5.4, lf=fract(lane)-.5; float seam=exp(-sq(lf*5.4/.055)); g+=acr*seam*sign(lf)*.35*groom*(1.-smoothstep(.03,.14,px));
     // yesterday's lines
     for(int k=0;k<4;k++){ float fk=float(k); float A=3.+fk*2.1, w=17.+fk*7.; float ph=xs.y/w*6.28318+fk*2.4;
       float x0=(fk-1.5)*6.5+A*sin(ph); float sl=A*6.28318/w*cos(ph); float dd=(d-x0)/sqrt(1.+sl*sl);
       float on=smoothstep(.42,.6,texture(uNoise,vec2(xs.y*.0021+fk*.27,fk*.37)).g)*inRun*(1.-tr)*(1.-smoothstep(.06,.3,px));
-      float gr=exp(-pow(dd/.10,2.)); g+=acr*dd/.10*gr*.34*on; alb*=1.-gr*.05*on; }
+      float gr=exp(-sq(dd/.10)); g+=acr*dd/.10*gr*.34*on; alb*=1.-gr*.05*on; }
   }
   float laneT=step(.5,fract(d/10.8)); alb*=1.-groom*(laneT*.022); 
 
@@ -180,6 +181,8 @@ void main(){
   float farR=smoothstep(200.,1200.,dist);
   float rn=texture(uNoise,xs*.013).g*.6+texture(uNoise,xs*.071).g*.4; float rn2=texture(uNoise,vec2(xs.x*.05+xs.y*.03,vW.y*.045)*mix(1.,.16,farR)).r;
   float thr=mix(.63,.80,farR); float rock=1.-smoothstep(thr-.035,thr+.035,slopeN+(rn-.5)*mix(.16,.34,farR)); 
+  rock*=1.-step(.5,uGroom)*inRun*(1.-smoothstep(P.y+3.,P.y+12.,ad)); // built features are packed snow
+
   if(rock>0.){ float rs=mix(.055,.0075,farR); vec2 gn=abs(g)/(abs(g.x)+abs(g.y)+.001);
     vec2 r1=nGrad(vec2(xs.y+xs.x*.3,vW.y),rs,.03)*gn.x+nGrad(vec2(xs.x-xs.y*.3,vW.y),rs,.03)*gn.y; r1+=(nGrad(vec2(xs.y,vW.y),rs*3.7,.03)*gn.x+nGrad(vec2(xs.x,vW.y),rs*3.7,.03)*gn.y)*.22; r1*=.055/rs*2.3;
     N=normalize(mix(N,normalize(vec3(-g.x-r1.x,.8+r1.y*.5,g.y+r1.x)),rock)); }
@@ -193,7 +196,10 @@ void main(){
   float relief=clamp((nl-nb)*1.15,-.42,.42); float grade=.80+.26*smoothstep(.15,1.,nl)+relief*.72;
   grade=mix(grade,floor(grade*9.+.5)/9.,.35*near);
   vec3 shade=amb*(1.02+relief*.55);
-  vec3 col=alb*mix(shade, uSunCol*grade*.80+amb*.25, lit);
+  // snow keeps a pale face under a coloured sun, and rolls off into sky colour, never into brown
+  vec3 pale=uSnowSun;
+  vec3 hiT=pale*.83+amb*.24, loT=pale*.40+amb*.62; float gt=sat((grade-.46)/.60);
+  vec3 col=alb*mix(shade, mix(loT,hiT,gt), lit);
   col+=uSunCol*vec3(1.,.50,.42)*lit*(1.-lit)*.16;                 // warm terminator
   col=mix(col,col*vec3(.70,.88,1.04),sat(df.r*4.)*.55*(1.-lit*.4)); // light bleeding blue through the trench walls
   col*=1.+(sh4.w-.5)*.22*(1.-farR);                               // crisp crests, soft hollows

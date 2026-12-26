@@ -27,7 +27,7 @@ export class ChaseCam {
     // feed the slope's descent rate forward so the follow has no steady lag
     this.y.x += v.y * dt; this.y.step(p.y, dt);
     this.anchor.set(p.x, this.y.x, p.z);
-    const dist = (lerp(7.9, 10.4, sn) + this.air * 2.2) * this.zoom, up = (lerp(2.8, 3.2, sn) + this.air * 1.1) * this.zoom, P = this.pitch * lerp(1, 0.86, this.air);
+    const dist = (lerp(7.3, 9.5, sn) + this.air * 2.2) * this.zoom, up = (lerp(2.8, 3.2, sn) + this.air * 1.1) * this.zoom, P = this.pitch * lerp(1, 0.74, this.air);
     this.dist = this.first ? dist : damp(this.dist, dist, 5, dt);
     const d = this._d.set(sx * Math.cos(P), -Math.sin(P), -cz * Math.cos(P)), c = this.pos.copy(this.anchor).addScaledVector(d, -this.dist); c.y += up;
     const gy = terrain.height(clamp(c.x, -250, 250), -c.z) + 1.25; if (c.y < gy) c.y = gy;

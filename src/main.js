@@ -29,7 +29,7 @@ class Game {
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.25, 9000);
     this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = true;
     U.uNoise.value = makeNoiseTexture();
-    this.qName = store.get('quality', 'High'); if (!QUALITY[this.qName]) this.qName = 'High'; const Q = QUALITY[this.qName];
+    this.qName = store.get('quality', Input.touchFirst() ? 'Medium' : 'High'); if (!QUALITY[this.qName]) this.qName = 'High'; const Q = QUALITY[this.qName];
     this.pipe = new Pipeline(r); this.pipe.samples = Q.samples;
     this.terrain = new Terrain(r); this.trails = new Trails(r); this.snow = new SnowField(Q.grid); this.sky = new Sky(); this.props = new Props();
     this.spray = new Spray(Q.spray); this.flakes = new Snowfall(6000); this.rig = new RiderRig(); this.rider = new Rider(this.terrain);
@@ -54,7 +54,7 @@ class Game {
   load(i) {
     const def = RESORTS[i], l = def.light; this.idx = i; this.def = def; store.set('resort', i);
     const az = (l.az * Math.PI) / 180, el = (l.el * Math.PI) / 180; U.uSunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
-    U.uSunCol.value.set(l.sun).multiplyScalar(l.sunI);
+    U.uSunCol.value.set(l.sun).multiplyScalar(l.sunI); { const c = U.uSunCol.value, m = Math.max(c.r, c.g, c.b), k = l.snowPale ?? 0.2; U.uSnowSun.value.setRGB(lerp(c.r, m, k), lerp(c.g, m * 0.965, k), lerp(c.b, m * 0.93, k)); }
     for (const [k, v] of [['uAmb', l.amb], ['uBounce', l.bounce], ['uZenith', l.zenith], ['uSky', l.sky], ['uHorizon', l.horizon], ['uFogCol', l.fog], ['uFogSun', l.fogSun], ['uCloud', l.cloud], ['uCloudShade', l.cloudShade]]) U[k].value.set(v);
     U.uFogDen.value = l.fogDen; U.uCloudAmt.value = l.cloudAmt; U.uNight.value = l.night ? 1 : 0; this.exposure = l.exposure;
     this.terrain.build(def); this.props.build(def, this.terrain); this.snow.setResort(def); this.rig.setOutfit(def.outfit);
@@ -157,7 +157,7 @@ class Game {
     if (this.testInput) Object.assign(this.inp, this.testInput(this) || {});
     this.acc += dt; let n = 0; while (this.acc >= H && n < 12) { r.step(H, this.inp); this.acc -= H; n++; this.contact(H); } if (n === 12) this.acc = 0;
     const a = this.acc / H; this.rp.copy(r.prevPos).lerp(r.pos, a); this.rq.copy(r.prevQ).slerp(r.q, a);
-    this.events(); this.spraying(dt);
+    this.events(); this.spray.uRiderP.value.copy(this.rp).addScaledVector(r.n, 0.75); this.spraying(dt);
     if (play) {
       const S = this.score; if (!r.finished) S.time += dt; this.runT += dt; S.top = Math.max(S.top, r.speed); if (r.mode === 'ground' && S.chain > 0) { S.chain = Math.max(0, S.chain - dt / 6); if (S.chain === 0) S.mult = 1; }
       S.shown = Math.abs(S.total - S.shown) < 1 ? S.total : damp(S.shown, S.total, 9, dt);
@@ -195,7 +195,13 @@ class Game {
     this.pipe.render(this.scene, c, dt, { blur: still ? 0 : 0.62, exposure: this.exposure, rush: this.state === 'play' ? smooth(22, 40, r.speed) * 0.7 + (r.boosting ? 0.6 : 0) : 0, white: this.white * this.white, bloom: this.def.light.night ? 0.8 : 0.5, cut: this.cut }); this.cut = false;
   }
   adapt(raw) { // drop internal resolution if the GPU can't hold ~50 fps
-    if (document.hidden || raw > 0.4) { this.ft = null; return; } this.ft = this.ft == null ? raw : lerp(this.ft, raw, 0.04); this.fn = (this.fn || 0) + 1; if (this.fn < 100) return; if (this.ft > 1 / 48 && this.scale > 0.5) { this.scale *= 0.84; this.fn = 0; this.resize(); } else if (this.ft < 1 / 58 && this.scale < 1 && this.fn > 900) { this.scale = Math.min(1, this.scale * 1.12); this.fn = 0; this.resize(); }
+    if (document.hidden || raw > 0.4) { this.ft = null; this.fn = 0; return; }
+    this.ft = this.ft == null ? raw : lerp(this.ft, raw, 0.04); this.fn = (this.fn || 0) + 1; if (this.fn < 100) return;
+    const set = (v) => { this.scale = v; this.fn = 0; this.resize(); };
+    // a drop that bought nothing means the frame rate is capped elsewhere (browser, battery saver): undo it and leave it
+    if (this.probe) { const { ft, scale } = this.probe; this.probe = null; if (this.ft > ft * 0.94) { this.capped = this.time + 45; set(scale); return; } }
+    if (this.ft > 1 / 48 && this.scale > 0.5 && this.time > (this.capped || 0)) { this.probe = { ft: this.ft, scale: this.scale }; set(Math.max(0.5, this.scale * 0.8)); }
+    else if (this.ft < 1 / 58 && this.scale < 1 && this.fn > 900) set(Math.min(1, this.scale * 1.12));
   }
 }
 

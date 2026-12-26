@@ -59,7 +59,7 @@ export const RESORTS = [
     slope: [[0, 15], [40, 20], [300, 22], [520, 19], [760, 25], [1000, 21], [1250, 26], [1500, 20], [1750, 25], [2050, 20], [2300, 8]],
     waves: [[36, 520, 2.2], [24, 250, 0.4]],
     width: [21, 7, 260],
-    snow: { powder: 1, groom: 0, bump: 1.7, shoulder: 0.1, wall: 0.46, ridge: 80, peaks: 520 },
+    snow: { powder: 1, groom: 0, bump: 1.7, shoulder: 0.1, wall: 0.46, ridge: 80, peaks: 980 },
     features: [
       dome(210, -6, 7, 1.7), dome(240, 7, 8, 1.9), dome(275, -2, 7, 1.7), dome(312, 8, 8, 2.1), dome(345, -8, 9, 2.1),
       drop(430, 0, 3.4, 30, 36), jump(560, 5, 2.6, 13, 5, 6, 24), rail(660, -6, 15, 'log'),
@@ -71,8 +71,8 @@ export const RESORTS = [
     ],
     trees: { kind: 'pine', density: 0.8, gladeFrom: -6, snowy: 0.86, birch: 0.62, tint: [0x35505c, 0x54727a] },
     light: {
-      az: 38, el: 21, sun: 0xffdcd2, sunI: 1.0, amb: 0x8b93d6, bounce: 0xb9b6ea,
-      zenith: 0x7f8fcb, sky: 0xb4b6e2, horizon: 0xf8dcdc, fog: 0xd6cfe8, fogSun: 0xffe3d6, fogDen: 0.00155,
+      az: 38, el: 23, sun: 0xffe0d4, sunI: 1.08, snowPale: 0.4, amb: 0x86a0e2, bounce: 0xb6c4f0,
+      zenith: 0x6f8fd0, sky: 0xa8bbe8, horizon: 0xf4dfe4, fog: 0xb9c8ec, fogSun: 0xe6dcf0, fogDen: 0.00046,
       cloud: 0xfff1ee, cloudShade: 0xb0aedb, cloudAmt: 0.62, rock: 0x5d5a78, rockLit: 0x968ca6, exposure: 1.02,
     },
     weather: { snow: 1, wind: 0.35, sea: 0 },
@@ -101,7 +101,7 @@ export const RESORTS = [
     ],
     trees: { kind: 'pine', density: 0.16, gladeFrom: 14, snowy: 0.35, birch: 0, tint: [0x2c3c4a, 0x44566a] },
     light: {
-      az: -34, el: 15.5, sun: 0xffb27a, sunI: 1.42, amb: 0x6a68c4, bounce: 0xa07fce,
+      az: -34, el: 16.5, sun: 0xffb584, sunI: 1.36, snowPale: 0.36, amb: 0x6a68c4, bounce: 0xa07fce,
       zenith: 0x2d3f92, sky: 0x8a74c0, horizon: 0xffb98a, fog: 0xd79bb6, fogSun: 0xffc48e, fogDen: 0.00034,
       cloud: 0xffd9b8, cloudShade: 0x9a7cc0, cloudAmt: 0.42, rock: 0x4a4068, rockLit: 0xb77f78, exposure: 1.0,
     },

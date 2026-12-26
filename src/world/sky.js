@@ -25,8 +25,8 @@ export class Sky {
                 float cx=(id+.5+(h.y-.5)*.7)*cw, w=cw*(.42+.34*h.z), hh=hgt*(.55+.75*h.y); vec2 q=vec2((az-cx)/w,(el-base-(h.z-.5)*.05)/hh); if(abs(q.x)>1.4||q.y>1.7||q.y<-.5) continue;
                 vec2 uv=vec2(az,el)*(1.25-.28*fl)+h.yz*3.; float n=texture(uNoise,uv*.9).b*.52+texture(uNoise,uv*2.3+.4).b*.30+texture(uNoise,uv*5.6).b*.18; 
                 vec2 so=normalize(vec2(sin(atan(uSunDir.x,-uSunDir.z)-az+uTime*.0009),uSunDir.y-d.y+.25))*.022; float m=texture(uNoise,(uv+so)*.9).b*.52+texture(uNoise,(uv+so)*2.3+.4).b*.30+texture(uNoise,(uv+so)*5.6).b*.18;
-                float body=1.-length(vec2(q.x,q.y>0.?q.y*.92:q.y*3.4)); float dn=body*1.55+(n-.58)*1.25; float a=smoothstep(.02,.10,dn); if(a<=0.) continue;
-                float lit=sat(.50+(n-m)*2.6+q.y*.50); lit=mix(lit,softBand(lit,.40,.10)*.62+softBand(lit,.72,.10)*.38,.7); float edge=1.-smoothstep(.04,.42,dn);
+                float body=1.-length(vec2(q.x,q.y>0.?q.y*.92:q.y*3.4)); float dn=body*2.1+(n-.60)*1.2; float a=smoothstep(.02,.10,dn); if(a<=0.) continue;
+                float puff=smoothstep(.30,.80,n); float lit=sat(.26+(n-m)*(1.5-.45*fl)+q.y*.62+puff*(.30-.07*fl)); lit=mix(lit,softBand(lit,.36,.13)*.55+softBand(lit,.66,.13)*.45,.55); float edge=1.-smoothstep(.04,.42,dn);
                 if(a>best.a*.6||fl<.5) best=vec4(lit,edge,fl,max(a,best.a)); } }
             if(best.a>0.){ vec3 cc=mix(uCloudShade,uCloud,best.x); cc+=uSunCol*pow(sat(s),5.)*best.y*.7; cc=mix(cc,skyBase(vec3(d.x,max(d.y,.03),d.z)),.42*(1.-smoothstep(.02,.20,d.y))+.08); c=mix(c,cc,best.a*smoothstep(-.02,.03,d.y)); }
             float ci=texture(uNoise,vec2(az*.55+el*.8,el*3.2-az*.25)).g*texture(uNoise,vec2(az*1.6,el*9.)).g; c=mix(c,uCloud,smoothstep(.34,.62,ci)*.35*smoothstep(.12,.4,d.y)); }

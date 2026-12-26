@@ -29,7 +29,7 @@ function propMaterials() {
         #endif
       #endif
       w.xyz+=vN*grow; return w; }`;
-  const mk = (defs, frag, extra = {}) => new THREE.ShaderMaterial({ uniforms: uni, defines: defs, vertexShader: `uniform float uTime; ${V} void main(){ vC=aCol; vS=aSnow; vec4 w=place(0.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`, fragmentShader: `${COMMON_GLSL} ${TOON_GLSL} uniform float uSnowy; uniform vec3 uTintA,uTintB; varying vec3 vN,vW,vC; varying vec2 vS; varying float vV; varying vec3 vL; void main(){ vec3 V=normalize(cameraPosition-vW); vec3 N=normalize(vN); ${frag} }`, ...extra });
+  const mk = (defs, frag, extra = {}) => new THREE.ShaderMaterial({ uniforms: uni, defines: defs, vertexShader: `uniform float uTime; ${V} void main(){ vC=aCol; vS=aSnow; vec4 w=place(0.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`, fragmentShader: `${COMMON_GLSL} ${TOON_GLSL} uniform float uSnowy; uniform vec3 uTintA,uTintB; varying vec3 vN,vW,vC; varying vec2 vS; varying float vV; varying vec3 vL; void main(){ { float cd=length(cameraPosition-vW); if(cd<9.&&fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))>smoothstep(2.5,9.,cd)) discard; } vec3 V=normalize(cameraPosition-vW); vec3 N=normalize(vN); ${frag} }`, ...extra });
   const tree = mk({ SWAY: 1 }, `
       float n=texture(uNoise,vec2(vL.x*2.3+vL.z*1.7+vV*3.,vL.y*2.6+vV)).g; float n2=texture(uNoise,vec2(vL.x-vL.z,vL.y)*5.).b;
       vec3 g=mix(uTintA,uTintB,vV)*max(vC.r,0.); vec3 a= vC.r<0.? vec3(.10,.065,.055) : g;
@@ -43,7 +43,7 @@ function propMaterials() {
   rock.uniforms = { ...uni, uTintA: { value: new THREE.Color() }, uTintB: { value: new THREE.Color() } };
   const line = new THREE.ShaderMaterial({ uniforms: uni, defines: { SWAY: 1 }, side: THREE.BackSide,
     vertexShader: `uniform float uTime; ${V} void main(){ vC=aCol; vS=aSnow; vec4 w=place(0.); float d=length(cameraPosition-w.xyz); w.xyz+=vN*min(d*.0011,.045)*step(.0,aCol.r); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
-    fragmentShader: `${COMMON_GLSL} varying vec3 vW; void main(){ gl_FragColor=vec4(applyFog(mix(vec3(.012,.02,.055),uAmb*.4,.45),vW),1.); }` });
+    fragmentShader: `${COMMON_GLSL} varying vec3 vW; void main(){ float cd=length(cameraPosition-vW); if(cd<9.&&fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))>smoothstep(2.5,9.,cd)) discard; gl_FragColor=vec4(applyFog(mix(vec3(.012,.02,.055),uAmb*.4,.45),vW),1.); }` });
   const depthV = (d) => new THREE.ShaderMaterial({ uniforms: uni, defines: d, side: THREE.DoubleSide, vertexShader: `uniform float uTime; ${V} void main(){ vC=aCol; vS=aSnow; gl_Position=projectionMatrix*viewMatrix*place(0.); }`, fragmentShader: `void main(){ gl_FragColor=vec4(1.); }` });
   return { uni, tree, prop, rock, line, depthTree: depthV({ SWAY: 1 }), depth: depthV({}) };
 }
@@ -214,7 +214,7 @@ export class Props {
     g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aK', new THREE.Float32BufferAttribute(K, 1)); g.computeVertexNormals();
     const m = this.coneMat || (this.coneMat = new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
       vertexShader: `attribute float aK; varying float vK; varying vec3 vW,vN; void main(){ vK=aK; vW=position; vN=normal; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }`,
-      fragmentShader: `${COMMON_GLSL} varying float vK; varying vec3 vW,vN; void main(){ vec3 V=normalize(cameraPosition-vW); float d=length(cameraPosition-vW); float f=abs(dot(V,normalize(vN))); float a=pow(1.-vK,1.7)*smoothstep(.0,.7,f)*.075*smoothstep(3.,14.,d)*exp(-d*.004); a*=.7+.6*texture(uNoise,vW.xy*.05+uTime*.01).g; gl_FragColor=vec4(uLampCol*a,0.); }` }));
+      fragmentShader: `${COMMON_GLSL} varying float vK; varying vec3 vW,vN; void main(){ vec3 V=normalize(cameraPosition-vW); float d=length(cameraPosition-vW); float f=abs(dot(V,normalize(vN))); float a=pow(max(0.,1.-vK),1.7)*smoothstep(.0,.7,f)*.075*smoothstep(3.,14.,d)*exp(-d*.004); a*=.7+.6*texture(uNoise,vW.xy*.05+uTime*.01).g; gl_FragColor=vec4(uLampCol*a,0.); }` }));
     const me = new THREE.Mesh(g, m); me.frustumCulled = false; me.renderOrder = 9; this.group.add(me); this.disposables.push(g);
   }
 

@@ -248,6 +248,7 @@ export class RiderRig {
     const a = this._sa || (this._sa = v()); a.set(-0.02, 0.0, -0.10).applyMatrix4(this._sm || (this._sm = new THREE.Matrix4()));
     this._sm.multiplyMatrices(this.root, this.pose[B.chest]); a.set(-0.05, 0.235, -0.12).applyMatrix4(this._sm);
     if (this.first) for (let i = 0; i < n; i++) { p[i].copy(a).add(v(0, -i * seg, i * 0.01)); q[i].copy(p[i]); }
+    if (this.first) this._lastA = null; // teleported: nothing to carry
     const steps = Math.max(1, Math.ceil(dt / 0.009)), h = dt / steps, d = v();
     // move with the body, then let relative wind take it
     const carry = this._lastA ? a.clone().sub(this._lastA) : v(); this._lastA = a.clone();

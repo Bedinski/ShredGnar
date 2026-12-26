@@ -31,7 +31,7 @@ export class Pipeline {
         float j=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5; vec3 s=c.rgb; float w=1.;
         for(int i=0;i<11;i++){ float t=(float(i)+.5+j)/11.-.5; vec4 k=texture(tC,vUv+v*t); float a=step(.5,k.a); s+=k.rgb*a; w+=a; }
         gl_FragColor=vec4(s/w,c.a); }`, this.u);
-    this.mDown = mk(`varying vec2 vUv; uniform sampler2D tC; uniform vec2 uPx; uniform float uThr; vec3 k(vec2 o){ vec3 c=min(texture(tC,vUv+o*uPx).rgb,vec3(12.)); if(uThr>0.){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(uThr,uThr+.9,l); } return c; }
+    this.mDown = mk(`varying vec2 vUv; uniform sampler2D tC; uniform vec2 uPx; uniform float uThr; vec3 k(vec2 o){ vec3 c=texture(tC,vUv+o*uPx).rgb; if(!(c.r+c.g+c.b<1e4)) c=vec3(0.); c=min(c,vec3(12.)); if(uThr>0.){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(uThr,uThr+.9,l); } return c; }
       void main(){ vec3 c=k(vec2(0.))*4.+k(vec2(-1.))+k(vec2(1.))+k(vec2(1.,-1.))+k(vec2(-1.,1.)); gl_FragColor=vec4(c/8.,1.); }`, { tC: { value: null }, uPx: { value: new THREE.Vector2() }, uThr: { value: 0 } });
     this.mUp = mk(`varying vec2 vUv; uniform sampler2D tC; uniform vec2 uPx; void main(){ vec3 c=vec3(0.); for(int i=0;i<8;i++){ float a=float(i)*.7854; c+=texture(tC,vUv+vec2(cos(a),sin(a))*uPx*1.6).rgb; } gl_FragColor=vec4(c/8.*.92,1.); }`, { tC: { value: null }, uPx: { value: new THREE.Vector2() } }, { blending: THREE.AdditiveBlending, transparent: true });
     this.mFinal = mk(`varying vec2 vUv; uniform sampler2D tC,tB; uniform vec2 uPx; uniform float uExp,uBloom,uTime,uRush,uWhite,uVig; uniform vec3 uFade;

@@ -4,6 +4,11 @@ A stylised, lightly cel-shaded snowboarding game that runs in the browser. Four 
 
 **Play it:** https://bedinski.github.io/ShredGnar/
 
+| | |
+|---|---|
+| ![Bluebird Basin: a heelside carve throwing a wall of snow](docs/bluebird.jpg) Bluebird Basin | ![Yukimori: slashing powder beside the birches](docs/yukimori.jpg) Yukimori |
+| ![Col du Loup: a toeside turn at sunset](docs/colduloup.jpg) Col du Loup | ![Revontuli Park: night riding under the aurora](docs/revontuli.jpg) Revontuli Park |
+
 ## Controls
 
 | | Ground | Air |
@@ -33,4 +38,4 @@ npm run build    # one self-contained dist/index.html
 - **The rider** is sculpted from distance fields at load and posed every frame with IK from the physics state (`src/rider/`).
 - **Resorts** are data: slope profile, line, features and light (`src/world/resorts.js`).
 
-Built with [three.js](https://threejs.org) and Vite. No image, model or audio files: everything is generated.
+Built with [three.js](https://threejs.org) and Vite. The game ships no image, model or audio files: everything is generated.

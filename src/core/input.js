@@ -10,7 +10,9 @@ export class Input {
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => { this.keys.clear(); this.on.blur?.(); });
     this._touch(el);
+    if (Input.touchFirst()) { this.device = 'touch'; document.body.classList.add('touch'); }
   }
+  static touchFirst() { return navigator.maxTouchPoints > 0 && !!window.matchMedia?.('(pointer: coarse)').matches; }
   _touch(el) {
     let id = null, x0 = 0, y0 = 0;
     el.addEventListener('touchstart', (e) => { this.device = 'touch'; document.body.classList.add('touch'); for (const t of e.changedTouches) if (id === null && t.clientX < innerWidth * 0.55) { id = t.identifier; x0 = t.clientX; y0 = t.clientY; } }, { passive: true });
@@ -20,7 +22,7 @@ export class Input {
   }
   bindButton(el, prop, value = true) {
     const off = prop === 'grab' ? null : false;
-    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture?.(e.pointerId); this.touch[prop] = value; el.classList.add('down'); });
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); this.touch[prop] = value; el.classList.add('down'); try { el.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } });
     for (const n of ['pointerup', 'pointercancel']) el.addEventListener(n, () => { this.touch[prop] = off; el.classList.remove('down'); });
   }
   read(out) {

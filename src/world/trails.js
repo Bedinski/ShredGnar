@@ -45,7 +45,7 @@ export class Trails {
           float hw=vA.x, dep=vA.y, brm=vA.z, along=vA.w, a=vP.z;
           if(vB.w>.5){ // splat: along carries the 2nd local axis
             float r=length(vec2(a,along))/hw; float rr=r+ (n1-.5)*.22;
-            float d=dep*(1.-smoothstep(.45,.95,rr)); float b=brm*exp(-pow((rr-1.05)/.2,2.))*(.45+n1*.9);
+            float d=dep*(1.-smoothstep(.45,.95,rr)); float b=brm*exp(-((rr-1.05)*(rr-1.05)*25.))*(.45+n1*.9);
             gl_FragColor=vec4(d,b,vB.y*(1.-smoothstep(1.,2.4,rr))*smoothstep(.35,.75,n2+.25*n3),0.); return; }
           float side=sign(vB.x+1e-4), as=a*side; float aa=abs(a);
           float core=1.-smoothstep(hw*.72,hw*1.08+.015,aa);

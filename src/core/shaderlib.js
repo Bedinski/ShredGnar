@@ -6,6 +6,7 @@ export const U = {
   uTime: { value: 0 },
   uSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uSunCol: { value: new THREE.Color() },
+  uSnowSun: { value: new THREE.Color() }, // sunlight as snow shows it: paler than the light itself
   uAmb: { value: new THREE.Color() },
   uBounce: { value: new THREE.Color() },
   uZenith: { value: new THREE.Color() },
@@ -53,13 +54,14 @@ float gnoise(vec2 p){ vec2 i=floor(p), f=p-i; vec2 u=f*f*f*(f*(f*6.-15.)+10.);
 
 // World <-> "xs" space: x is across the hill, s is metres downhill (s = -z).
 export const COMMON_GLSL = /* glsl */ `
-uniform float uTime; uniform vec3 uSunDir, uSunCol, uAmb, uBounce, uZenith, uSky, uHorizon, uFogCol, uFogSun;
+uniform float uTime; uniform vec3 uSunDir, uSunCol, uSnowSun, uAmb, uBounce, uZenith, uSky, uHorizon, uFogCol, uFogSun;
 uniform float uFogDen; uniform vec4 uSea; uniform vec3 uCloud, uCloudShade; uniform float uCloudAmt;
 uniform float uNight; uniform vec3 uLampCol; uniform sampler2D uLampTex; uniform vec4 uLampInfo;
 uniform sampler2D uHeight, uGrad, uShade, uCoarse, uPath, uNoise, uDeform;
 uniform vec4 uMap, uFar; uniform vec2 uMapDim; uniform vec3 uDeformC; uniform float uDeformRes;
 uniform highp sampler2DShadow uShadowMap; uniform mat4 uShadowMat; uniform vec4 uShadowC;
 ${NOISE_GLSL}
+#define sq(x) ((x)*(x))
 #define sat(x) clamp(x,0.,1.)
 
 vec4 pathAt(float s){

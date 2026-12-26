@@ -31,6 +31,7 @@ export class Hud {
       <div class="facts"><p></p><dl><div><dt>Vertical</dt><dd id="fV"></dd></div><div><dt>Run</dt><dd id="fL"></dd></div><div><dt>Snow</dt><dd id="fS"></dd></div></dl></div>
       <button class="go" id="go"><span>Drop in</span><svg viewBox="0 0 34 34" aria-hidden="true"><path d="M4 8c9 0 8 18 26 18M21 17l10 9-12 5" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <div class="keys"><b>A D</b><span>carve, or spin in the air</span><b>W S</b><span>tuck and brake, or flip in the air</span><b>Space</b><span>hold to load, release to pop</span><b>J K L</b><span>grabs (also U I O P)</span><b>Shift</b><span>spend flow on speed</span><b>R M Esc</b><span>restart, mute, pause</span></div>
+      <div class="keys tk"><b>Drag</b><span>left side: carve, or spin in the air</span><b>Up, down</b><span>tuck and brake, or flip in the air</span><b>Pop</b><span>hold to load, release at the lip</span><b>Grab</b><span>hold in the air for style</span><b>Boost</b><span>spend flow on speed</span></div>
       <div class="opts"><button class="chip" id="oS"></button><button class="chip" id="oQ"></button></div>
     </section></div><div id="over"></div>`;
     this.menu = $('#menu'); this.hud = $('#hud'); this.over = $('#over');

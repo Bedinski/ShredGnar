@@ -18,11 +18,18 @@ vec3 flyV(vec3 v, float t, float k, float g){ vec3 w=uWind-vec3(0.,g/k,0.); retu
 const SNOW_LIGHT = /* glsl */ `
 vec3 airSnow(float lit, float thin, vec3 wp, vec3 V, float vis){
   float back=pow(sat(dot(-V,uSunDir)*.5+.5),4.);
-  vec3 sh=uAmb*1.02+uBounce*.10+uSunCol*.10*vis; vec3 li=uAmb*.72+uSunCol*.98;
+  vec3 sh=mix(uAmb*1.02,uAmb*.72+uSnowSun*.31,vis); vec3 li=uAmb*.24+uSnowSun*1.04;
   vec3 c=mix(sh,li,lit*vis);
-  c+=uSunCol*vis*back*(.18+thin*1.15);
+  c+=uSunCol*vis*back*(.04+thin*.55);
   c+=lampLight(wp,vec3(0.,1.,0.),1.)*(.8+thin*.5);
   return c; }
+`;
+
+// Thin out anything that drifts between the lens and the rider.
+const CLEAR = /* glsl */ `
+uniform vec3 uRiderP;
+float clearView(vec3 w){ vec3 d=uRiderP-cameraPosition; float L=length(d); d/=L; vec3 q=w-cameraPosition; float a=dot(q,d); float r=length(q-d*a)*L/max(a,.5);
+  return mix(1.,mix(.10,1.,smoothstep(.45,1.5,r)),(1.-smoothstep(L-.3,L+.5,a))); }
 `;
 
 const CAP = 14000, COLS = 220, ROWS = 14;
@@ -31,6 +38,7 @@ export class Spray {
   constructor(scale = 1) {
     this.group = new THREE.Group();
     this.uWind = { value: new THREE.Vector3() };
+    this.uRiderP = { value: new THREE.Vector3(0, -1e4, 0) };
     this.scale = scale;
     this.t = 0;
     this._initParticles();
@@ -51,7 +59,7 @@ export class Spray {
     g.instanceCount = CAP;
     this.head = 0; this.dirtyFrom = 0; this.dirtyN = 0;
     this.pMat = new THREE.ShaderMaterial({
-      uniforms: { ...U, uWind: this.uWind },
+      uniforms: { ...U, uWind: this.uWind, uRiderP: this.uRiderP },
       vertexShader: `${COMMON_GLSL} ${MOTION} attribute vec4 aP, aV, aM; varying vec2 vUv; varying vec4 vI; varying vec3 vW; varying vec2 vG;
         void main(){ float age=uTime-aP.w, life=aV.w; float t=age/life; int ty=int(aM.z+.5);
           if(t<0.||t>=1.){ gl_Position=vec4(2.,2.,2.,0.); return; }
@@ -61,15 +69,16 @@ export class Spray {
           float gh=groundH(vec2(p.x,-p.z)); float ab=p.y-gh; float land=1.;
           if(ty==1&&ab<.01){ p.y=gh+.012; land=.75*(1.-smoothstep(.75,1.,t)); }
           if((ty==0||ty==3)&&ab<.05) p.y=gh+.05;
-          float s=aM.x; if(ty==0) s*=.32+1.15*pow(t,.55); else if(ty==3) s*=.6+1.1*sqrt(t); else if(ty==1) s*=(1.-t*.4)*land; 
+          float s=aM.x; if(ty==0) s*=.32+1.15*pow(t,.55); else if(ty==3) s*=.6+1.1*sqrt(t); else if(ty==1) s*=(1.-t*.4)*land; else s*=smoothstep(1.5,6.,distance(p,cameraPosition));
+          
           vec3 R=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]), Up=vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]);
           vec2 q=position.xy; vUv=q;
           vec3 vel=flyV(aV.xyz,age,k,gr); vec2 vs=vec2(dot(vel,R),dot(vel,Up)); float sp=length(vs);
           if(ty==1){ vec2 u=sp>.01?vs/sp:vec2(1.,0.); float st=1.+min(sp*.10,1.6)*step(.011,ab); q=u*q.x*st+vec2(-u.y,u.x)*q.y; }
-          else if(ty==0){ vec2 u=sp>.01?vs/sp:vec2(1.,0.); float st=1.+min(sp*.05,.55); q=u*q.x*st+vec2(-u.y,u.x)*q.y/sqrt(st); vUv=q/st; }
+          else if(ty==0){ vec2 u=sp>.01?vs/sp:vec2(1.,0.); float st=1.+min(sp*.065,.85); q=u*q.x*st+vec2(-u.y,u.x)*q.y/sqrt(st); vUv=q/st; }
           vW=p; vec3 wp=p+(R*q.x+Up*q.y)*s; vG=vec2(wp.y-gh,s); vI=vec4(t,aM.y,float(ty),aM.w);
           gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.); }`,
-      fragmentShader: `${COMMON_GLSL} ${SNOW_LIGHT} varying vec2 vUv; varying vec4 vI; varying vec3 vW; varying vec2 vG;
+      fragmentShader: `${COMMON_GLSL} ${SNOW_LIGHT} ${CLEAR} varying vec2 vUv; varying vec4 vI; varying vec3 vW; varying vec2 vG;
         void main(){ float t=vI.x, sd=vI.y; int ty=int(vI.z+.5); float r=length(vUv); vec3 V=normalize(cameraPosition-vW);
           vec3 R=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]), Up=vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]);
           float vis=sunVis(vW,vec3(0.,1.,0.));
@@ -80,13 +89,13 @@ export class Spray {
           if(r>1.35) discard;
           vec2 q=vUv*.17+vec2(sd*7.13,sd*3.71); vec4 n=texture(uNoise,q+vec2(0.,-t*.035)); vec4 n2=texture(uNoise,q*2.7+t*.05);
           float bill=n.b*.62+n2.b*.38; float body=1.-r*r*.92;
-          if(ty==3){ float a=smoothstep(0.,.9,body*.8+(bill-.5)*.9-t*.55)*vI.w*(1.-t)*smoothstep(0.,.12,t); a*=smoothstep(-.02,.5,vG.x/max(vG.y,.2)); if(a<.004) discard;
+          if(ty==3){ float a=smoothstep(0.,.9,body*.8+(bill-.5)*.9-t*.55)*vI.w*(1.-t)*smoothstep(0.,.12,t); a*=smoothstep(-.02,.5,vG.x/max(vG.y,.2))*clearView(vW); if(a<.004) discard;
             vec3 c=airSnow(.6,.7,vW,V,vis); gl_FragColor=vec4(applyFog(c,vW)*a,a); return; }
           float ero=mix(.06,1.12,pow(t,1.15)); float d=body+(bill-.55)*1.15-ero; float a=smoothstep(0.,.20,d); 
-          a*=smoothstep(-.03,.16,vG.x)*vI.w*(1.-smoothstep(.82,1.,t)); if(a<.01) discard;
+          a*=smoothstep(-.03,.16,vG.x)*vI.w*(1.-smoothstep(.82,1.,t))*clearView(vW+(R*vUv.x+Up*vUv.y)*vG.y); if(a<.01) discard;
           float z=sqrt(max(0.,1.-min(1.,r*r))); vec2 ng=vec2(n2.b-texture(uNoise,q*2.7+t*.05+vec2(.02,0.)).b, n2.b-texture(uNoise,q*2.7+t*.05+vec2(0.,.02)).b)*3.2;
           vec3 F=normalize(cameraPosition-vW); vec3 N=normalize(R*(vUv.x*.9+ng.x)+Up*(vUv.y*.9+ng.y+.25)+F*z*.75);
-          float nl=dot(N,uSunDir); float lit=softBand(nl,-.02,.16)*.7+softBand(nl,.45,.14)*.3; float thin=1.-smoothstep(.0,.62,d);
+          float nl=dot(N,uSunDir); float lit=softBand(nl,.08,.13)*.62+softBand(nl,.50,.12)*.38; float thin=1.-smoothstep(.0,.55,d);
           vec3 c=airSnow(lit,thin,vW,V,vis); gl_FragColor=vec4(applyFog(c,vW)*a,a); }`,
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -112,22 +121,22 @@ export class Spray {
     g.setAttribute('aP', this.cP); g.setAttribute('a0', this.c0); g.setAttribute('a1', this.c1);
     this.col = 0;
     this.cMat = new THREE.ShaderMaterial({
-      uniforms: { ...U, uWind: this.uWind },
+      uniforms: { ...U, uWind: this.uWind, uRiderP: this.uRiderP },
       vertexShader: `${COMMON_GLSL} ${MOTION} attribute vec4 aP,a0,a1; varying vec4 vI; varying vec3 vW; varying float vAb;
         void main(){ float j=position.x; float age=max(uTime-aP.w,0.); float life=1.15; float t=age/life; float along=a1.w, str=a0.w;
           vec2 nq=vec2(along*.21,j*.33+along*.05); vec3 n=texture2DLod(uNoise,nq,0.).rgb-.5; 
           vec3 v=mix(a0.xyz,a1.xyz,pow(j,.85)); v*=1.+n.g*.55*j; v+=vec3(n.r,n.b*.8,n.g)*2.2*j;
           vec3 p=fly(aP.xyz,v,age,1.7,7.2); float gh=groundH(vec2(p.x,-p.z)); vAb=p.y-gh; p.y=max(p.y,gh+.02);
           vW=p; vI=vec4(j,t,along,t>=1.?0.:str); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.); }`,
-      fragmentShader: `${COMMON_GLSL} ${SNOW_LIGHT} varying vec4 vI; varying vec3 vW; varying float vAb;
+      fragmentShader: `${COMMON_GLSL} ${SNOW_LIGHT} ${CLEAR} varying vec4 vI; varying vec3 vW; varying float vAb;
         void main(){ float j=vI.x,t=vI.y,al=vI.z,str=vI.w; if(str<=.002||t>=1.) discard;
           float f1=texture(uNoise,vec2(al*.30+j*.10,j*.20-t*.10)).b, f2=texture(uNoise,vec2(al*.95-j*.25,j*.34-t*.22)).r, f3=texture(uNoise,vec2(al*2.1,j*.8-t*.4)).g;
           float n=f1*.52+f2*.30+f3*.30; float cover=mix(1.05,.20,j)*min(1.,str*1.25)+.10; float ero=t*(.55+j*.85);
           float d=n+cover-ero-.62; float a=smoothstep(0.,.17,d)*(1.-smoothstep(.72,1.,t))*smoothstep(0.,.05,t+.02); a*=min(1.,str*1.6);
-          a*=1.-smoothstep(.86,1.,j)*.7; if(a<.01) discard;
+          a*=(1.-smoothstep(.86,1.,j)*.7)*clearView(vW); if(a<.01) discard;
           vec3 V=normalize(cameraPosition-vW); vec3 N=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(N,V)<0.) N=-N;
           N=normalize(N+vec3(f1-.5,f2-.3,f3-.5)*1.1); float vis=sunVis(vW,vec3(0.,1.,0.));
-          float nl=dot(N,uSunDir); float lit=softBand(nl+(f3-.5)*.5,.05,.16)*.7+softBand(nl,.5,.15)*.3; float thin=1.-smoothstep(0.,.55,d);
+          float nl=dot(N,uSunDir); float lit=softBand(nl+(f3-.5)*.7+(f1-.5)*.6,.12,.14)*.65+softBand(nl+(f2-.4)*.5,.52,.12)*.35; float thin=1.-smoothstep(0.,.55,d);
           vec3 c=airSnow(lit,thin*.9+.1,vW,V,vis); a*=mix(.95,.72,j); gl_FragColor=vec4(applyFog(c,vW)*a,a); }`.replace(/texture2DLod/g, 'textureLod'),
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
@@ -183,11 +192,11 @@ export class Spray {
     const L = 0.62;
     if (q > 0.02) {
       const sp = b.speed, load = clamp(q, 0, 1.6);
-      const outV = 1.1 + sp * 0.17 * load + load * 1.2, upV = 0.7 + sp * 0.155 * load + load * 1.35;
-      const carry = lerp(0.62, 0.5, clamp(load));
-      const pt = (k, j = 0) => [b.x + f.x * k + o.x * 0.12, b.y + f.y * k + 0.03 + j, b.z + f.z * k + o.z * 0.12];
+      const outV = 1.2 + sp * 0.17 * load + load * 1.6, upV = (1.0 + sp * 0.23 * load + load * 2.7) * lerp(1, 0.55, b.slide);
+      const carry = lerp(lerp(0.70, 0.76, clamp(load)), 1.02, b.slide), fan = b.slide * (1 + sp * 0.24), off = lerp(0.12, 0.34, b.slide);
+      const pt = (k, j = 0) => [b.x + f.x * k + o.x * off, b.y + f.y * k + 0.03 + j, b.z + f.z * k + o.z * off];
       // curtain
-      const str = smooth(0.05, 0.75, q);
+      const str = smooth(0.04, 0.6, q);
       const back = lerp(-0.45, 0.1, b.slide);
       const c = pt(back);
       const v0 = [v.x * (carry + 0.18) + o.x * outV * 0.28, v.y * (carry + 0.18) + u.y * upV * 0.1, v.z * (carry + 0.18) + o.z * outV * 0.28];
@@ -202,17 +211,17 @@ export class Spray {
       while (A.puff > 1) {
         A.puff--;
         const k = lerp(-L, lerp(-0.1, L, b.slide), rnd()), h = Math.pow(rnd(), 1.5), p = pt(k), t0 = rnd() * dt;
-        const a = 0.35 + h * 0.8, w = 0.25 + h * 0.8;
+        const a = 0.35 + h * 0.8, w = 0.25 + h * 0.8, F = (k / L) * fan;
         this.add(p[0] - v.x * t0, p[1] - v.y * t0, p[2] - v.z * t0,
-          v.x * carry + o.x * outV * a + u.x * upV * w + (rnd() - 0.5) * 1.2, v.y * carry + o.y * outV * a + u.y * upV * w + rnd() * 0.5, v.z * carry + o.z * outV * a + u.z * upV * w + (rnd() - 0.5) * 1.2,
-          lerp(0.24, 0.62, rnd()) * (0.62 + load * 0.5) * b.puff, lerp(0.55, 1.25, rnd()), 0, lerp(0.55, 0.95, rnd()));
+          v.x * carry + o.x * outV * a + u.x * upV * w + f.x * F + (rnd() - 0.5) * 1.2, v.y * carry + o.y * outV * a + u.y * upV * w + f.y * F + rnd() * 0.5, v.z * carry + o.z * outV * a + u.z * upV * w + f.z * F + (rnd() - 0.5) * 1.2,
+          lerp(0.22, 0.66, rnd()) * (0.58 + load * 0.55) * b.puff, lerp(0.6, 1.35, rnd()) * lerp(1, 0.62, b.slide), 0, lerp(0.55, 0.95, rnd()));
       }
       while (A.crumb > 1) {
         A.crumb--;
         const k = lerp(-L, lerp(0, L, b.slide), rnd()), h = rnd(), p = pt(k), t0 = rnd() * dt;
-        const a = 0.2 + h * 1.25, w = 0.15 + rnd() * 1.25;
+        const a = 0.2 + h * 1.25, w = 0.15 + rnd() * 1.25, F = (k / L) * fan;
         this.add(p[0] - v.x * t0, p[1] - v.y * t0, p[2] - v.z * t0,
-          v.x * (carry + 0.1 * rnd()) + o.x * outV * a + u.x * upV * w + (rnd() - 0.5) * 1.6, v.y * carry + o.y * outV * a + u.y * upV * w + rnd() * 0.8, v.z * (carry + 0.1 * rnd()) + o.z * outV * a + u.z * upV * w + (rnd() - 0.5) * 1.6,
+          v.x * (carry + 0.1 * rnd()) + o.x * outV * a + u.x * upV * w + f.x * F + (rnd() - 0.5) * 1.6, v.y * carry + o.y * outV * a + u.y * upV * w + rnd() * 0.8, v.z * (carry + 0.1 * rnd()) + o.z * outV * a + u.z * upV * w + f.z * F + (rnd() - 0.5) * 1.6,
           0.010 + Math.pow(rnd(), 3) * 0.036, lerp(0.7, 1.7, rnd()), 1, 0.95);
       }
       while (A.glit > 1) {

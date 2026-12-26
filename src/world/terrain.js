@@ -135,7 +135,7 @@ export class Terrain {
       fragmentShader: `varying vec2 vP; varying vec4 vB;
         void main(){ float t=clamp(vP.x/vB.w,0.,1.); float w;
           if(vB.y<.5){ float lay=fract(t*4.6+.15); w=vB.x*(1.05-t)*(.72+.42*(1.-lay)); w=t<.07?.22:w; }
-          else if(vB.y<1.5){ w=vB.x*sqrt(max(0.,1.-pow(t*2.-1.,2.))); } else w=vB.x;
+          else if(vB.y<1.5){ w=vB.x*sqrt(max(0.,1.-((t*2.-1.)*(t*2.-1.)))); } else w=vB.x;
           float e=min(w-abs(vP.y), min(vP.x+.1,vB.w-vP.x+.1)); float a=smoothstep(-.42,.42,e);
           gl_FragColor=vec4(1.,1.-a,1.,1.); }`,
       uniforms: U, depthTest: false, depthWrite: false, transparent: true,
