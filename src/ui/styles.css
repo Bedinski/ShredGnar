@@ -120,7 +120,7 @@ h1{font:900 clamp(64px,9.6vh,92px)/.8 var(--big);margin:0;letter-spacing:-.01em}
 #bJ::before,#bB::before{content:"";position:absolute;inset:-3px;border-radius:50%;background:conic-gradient(#ffd95a calc(var(--v,0)*1turn),transparent 0);-webkit-mask:radial-gradient(farthest-side,#0000 calc(100% - 8px),#000 calc(100% - 7px));mask:radial-gradient(farthest-side,#0000 calc(100% - 8px),#000 calc(100% - 7px))}
 #pads #bB{border-color:rgb(255 255 255/.45)}
 #pads.full #bB:not(.down){color:#ffd95a}
-#pads:not(.air) #bG:not(.down),#pads.dry #bB:not(.down){opacity:.62}
+#pads:not(.air) #bG:not(.down),#pads.dry:not(.air) #bB:not(.down){opacity:.62}
 #stick{position:absolute;left:calc(var(--sl) + 66px);top:calc(100% - var(--sb) - 60px);width:112px;height:112px;transform:translate(-50%,-50%);border-radius:50%;border:3px solid #fff;background:color-mix(in srgb,var(--ink) 30%,transparent);opacity:.5;transition:opacity .25s}
 #stick.on{opacity:.85;transition:none}
 #stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:#fff;border:3px solid var(--ink)}

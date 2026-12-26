@@ -24,15 +24,18 @@ A snow yeti lives on every run. He waves you in, bursts out of drifts, dances be
 | | Ground | Air |
 |---|---|---|
 | **A / D** or arrows | carve | spin |
-| **W / S** or arrows | tuck / brake | front flip / back flip |
+| **W / S** or arrows | tuck / brake | |
 | **Space** | hold to load, release to pop | |
-| **J K L U I O P** | | grabs |
-| **Shift** or **E** | spend flow on speed | |
-| **R**, **M**, **F**, **Esc** | restart, mute, full screen, pause | |
+| **Q** | | back flip, or front flip with **W** |
+| **E** | | hold to grab, a new one each press |
+| **Shift** | spend flow on speed | |
+| **R** (hold), **M**, **F**, **Esc** | restart, mute, full screen, pause | |
 
-On a phone or tablet, your left thumb steers from anywhere on the left (push up to tuck, down to brake, or flip in the air) and your right thumb has **Pop**, **Grab** and **Boost**. It plays upright or sideways; Add to Home Screen gives you the whole screen.
+Everything you need mid-run is under your left hand. Flips only start when there is time to land them, and a spin squares itself up before you touch down.
 
-A gamepad works from the menu on: left stick to carve, spin and flip, **A** to load and pop, **X Y B LB** to grab, **LT / RT** to brake and boost.
+On a phone or tablet, your left thumb steers from anywhere on the left (push up to tuck, down to brake) and your right thumb has **Pop**, **Grab** and **Boost**, which becomes **Flip** in the air. It plays upright or sideways; Add to Home Screen gives you the whole screen.
+
+A gamepad works from the menu on: left stick to carve and spin, **A** to load and pop, **B** to flip (stick up for a front flip), **X Y LB** to grab, **LT / RT** to brake and boost.
 
 On a computer the picture is drawn at the monitor's own resolution, up to 4K. If the graphics chip can't keep up, the game lowers its internal resolution by itself.
 

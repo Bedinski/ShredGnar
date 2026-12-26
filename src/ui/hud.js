@@ -7,9 +7,9 @@ const GLYPH = {
   park: '<path d="M8 4h24a5 5 0 0 1 5 5v22a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5Z" fill="#f28a1c" stroke="#fff" stroke-width="3"/>',
 };
 // both sets are in the page; the body's .touch class picks one
-const KEYS = '<div class="keys"><b>A D</b><span>carve, or spin in the air</span><b>W S</b><span>tuck and brake, or flip in the air</span><b>Space</b><span>hold to load, release to pop</span><b>J K L</b><span>grabs (also U I O P)</span><b>Shift E</b><span>spend flow on speed</span><b>R M F Esc</b><span>restart, mute, full screen, pause</span></div>'
-  + '<div class="keys pk"><b>Left stick</b><span>carve, tuck, or spin and flip in the air</span><b>A</b><span>hold to load, release to pop</span><b>X Y B LB</b><span>grabs</span><b>LT RT</b><span>brake, spend flow on speed</span><b>View, Menu</b><span>restart, pause</span></div>'
-  + '<div class="keys tk"><b>Drag</b><span>left side: carve, or spin in the air</span><b>Up, down</b><span>tuck and brake, or flip in the air</span><b>Pop</b><span>hold to load, release at the lip</span><b>Grab</b><span>hold in the air, new grab each time</span><b>Boost</b><span>spend flow on speed</span></div>';
+const KEYS = '<div class="keys"><b>A D</b><span>carve, or spin in the air</span><b>W S</b><span>tuck for speed, brake</span><b>Space</b><span>hold to load, release to pop</span><b>Q</b><span>back flip, or front flip with W</span><b>E</b><span>hold in the air to grab</span><b>Shift</b><span>spend flow on speed</span><b>R M F Esc</b><span>restart (hold), mute, full screen, pause</span></div>'
+  + '<div class="keys pk"><b>Left stick</b><span>carve and tuck, or spin in the air</span><b>A</b><span>hold to load, release to pop</span><b>B</b><span>back flip, or front flip with stick up</span><b>X Y LB</b><span>grabs</span><b>LT RT</b><span>brake, spend flow on speed</span><b>View, Menu</b><span>restart, pause</span></div>'
+  + '<div class="keys tk"><b>Drag</b><span>left side: carve, or spin in the air</span><b>Up, down</b><span>tuck and brake</span><b>Pop</b><span>hold to load, release at the lip</span><b>Grab</b><span>hold in the air, new grab each time</span><b>Boost</b><span>spend flow on speed; in the air it is Flip (push up for a front flip)</span></div>';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -75,7 +75,7 @@ export class Hud {
     const on = g.chain > 0 && g.mult > 1; this.set('co', on, (v) => (e.chain.style.opacity = v ? 1 : 0)); if (on) this.set('cv', Math.round(g.chain * 200), (v) => (e.chainI.style.transform = `scaleX(${v / 200})`));
     this.set('fw', Math.round(g.flow * 250), (v) => (e.flowI.style.transform = `scaleX(${v / 250})`)); this.set('ff', g.flow > 0.97, (v) => e.flow.classList.toggle('full', v)); this.set('fo', g.boost, (v) => e.flow.classList.toggle('on', v));
     this.set('ch', Math.round(g.charge * 40), (v) => e.bJ.style.setProperty('--v', v / 40)); this.set('fl', Math.round(g.flow * 60), (v) => e.bB.style.setProperty('--v', v / 60));
-    this.set('pc', (g.air ? 1 : 0) + (g.flow > 0.97 ? 2 : 0) + (g.flow < 0.06 ? 4 : 0), (v) => (e.pads.className = `${v & 1 ? 'air' : ''} ${v & 2 ? 'full' : ''} ${v & 4 ? 'dry' : ''}`));
+    this.set('pc', (g.air ? 1 : 0) + (g.flow > 0.97 ? 2 : 0) + (g.flow < 0.06 ? 4 : 0), (v) => (e.pads.className = `${v & 1 ? 'air' : ''} ${v & 2 ? 'full' : ''} ${v & 4 ? 'dry' : ''}`)); this.set('fb', !!g.air, (v) => (e.bB.textContent = v ? 'Flip' : 'Boost'));
     this.set('ck', Math.floor(g.time * 10), () => (e.clock.textContent = clock(g.time)));
     this.set('lv', g.live, (v) => { e.live.textContent = v || e.live.textContent; e.live.style.opacity = v ? 1 : 0; });
     if (this.dot) this.set('dt', Math.round(g.prog * 600), () => { const k = Math.min(1, Math.max(0, g.prog)) * 40, i = Math.min(39, Math.floor(k)), x = this.pathPts[i] + (this.pathPts[i + 1] - this.pathPts[i]) * (k - i); this.dot.setAttribute('cx', x.toFixed(1)); this.dot.setAttribute('cy', (k * 7.5).toFixed(1)); });

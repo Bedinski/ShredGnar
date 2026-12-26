@@ -40,7 +40,7 @@ export class Rider {
     this.tuck = 0; this.brake = 0; this.brakeSide = 1; this.charge = 0; this.jumpHeld = false; this.coyote = 0;
     this.switch = false; this.powder = 0; this.slip = 0; this.vR = 0; this.speed = speed; this.load = 1; this.yawRate = 0;
     this.airTime = 0; this.spin = 0; this.spinV = 0; this.flip = 0; this.flipV = 0; this.airYaw = 0; this.tLand = 0; this.airMax = 0; this.landErr = 0;
-    this.grab = null; this.grabT = 0; this.grabs = {}; this.takeoffY = 0;
+    this.grab = null; this.grabT = 0; this.grabs = {}; this.takeoffY = 0; this.flipBuf = 0;
     this.rail = null; this.railU = 0; this.railYaw = 0; this.railT = 0;
     this.crashT = 0; this.ghost = 0; this.impact = 0; this.impactV = 0; this.flow = 0.25; this.boosting = false;
     this.nearCd = 0; this.finished = false; this.time = 0; this.sideAir = 0; this.steerFresh = false;
@@ -55,8 +55,10 @@ export class Rider {
     this.prevPos.copy(this.pos); this.prevQ.copy(this.q);
     this.time += dt;
     this.ghost = Math.max(0, this.ghost - dt); this.nearCd = Math.max(0, this.nearCd - dt);
+    this.flipBuf = inp.flip && this.mode !== 'air' ? 0.3 : Math.max(0, this.flipBuf - dt); // pressed just before the lip still counts
     const tgt = inp.steer, flipSide = tgt * this.steer < 0;
-    const rate = flipSide ? 13 : Math.abs(tgt) < Math.abs(this.steer) ? 8 : 7;
+    // quick onto the edge, then a beat to full lock: a tap on a key trims the line, a hold lays it over
+    const rate = flipSide ? 13 : Math.abs(tgt) < Math.abs(this.steer) ? 9 : Math.abs(this.steer) < 0.5 ? 7.5 : 4.5;
     this.steer += clamp(tgt - this.steer, -rate * dt, rate * dt);
     if (this.mode === 'ground') this.ground(dt, inp);
     else if (this.mode === 'air') this.air(dt, inp);
@@ -94,7 +96,7 @@ export class Rider {
     const p = T.at(this.s, this._p || (this._p = {})), off = smooth(p.w - 1, p.w + 3, Math.abs(this.pos.x - p.c));
     this.powder = damp(this.powder, Math.max(this.def.snow.powder, off * 0.85), 8, dt);
     this.offPiste = off;
-    this.tuck = damp(this.tuck, inp.up, 7, dt);
+    this.tuck = damp(this.tuck, inp.up * (1 - 0.9 * smooth(0.1, 0.6, Math.abs(this.steer))), 9, dt); // stands up to turn, so holding tuck never dulls the steering
     this.brake = damp(this.brake, inp.down, inp.down > this.brake ? 11 : 8, dt);
     if (inp.down < 0.1 || this.brake < 0.12) { if (Math.abs(this.edge) > 0.12) this.brakeSide = Math.sign(this.edge); }
 
@@ -112,14 +114,16 @@ export class Rider {
       this.carve = 0; this.carveDir = dir;
     }
     const velYaw = speed > 0.6 ? Math.atan2(v.x, -v.z) : this.yaw;
-    let turn = (2.55 / (1 + speed / 19)) * (1 + 0.24 * this.carve) * (1 - 0.35 * this.tuck) * (1 + 0.35 * this.brake);
+    let turn = (2.55 / (1 + speed / 27)) * (1 + 0.24 * this.carve) * (1 - 0.35 * this.tuck) * (1 + 0.35 * this.brake);
     if (speed < 5) turn *= lerp(0.75, 1, speed / 5);
     const fallYaw = Math.atan2(n.x, -n.z), steep = smooth(0.03, 0.2, Math.hypot(n.x, n.z));
     const away = wrapPi(this.yaw - (steep > 0.3 ? fallYaw : 0));
     if (away * this.edge > 0) turn *= 1 - smooth(1.15, 1.85, Math.abs(away)); // don't let a held carve ride back uphill
+    // hands off, the board drifts back to the middle of the run rather than straight down the fall line into the trees
+    const across = (this.pos.x - p.c) / p.w, home = Math.atan(p.tan || 0) - Math.sign(across) * 0.4 * smooth(0.4, 1, Math.abs(across)), lean = wrapPi(this.yaw - fallYaw - wrapPi(home - fallYaw) * 0.75);
     let yr = this.edge * turn;
     const slip = wrapPi(this.yaw - velYaw), idle = 1 - smooth(0.05, 0.35, Math.abs(this.steer));
-    yr += idle * (-slip * 3.2 + Math.sin(-away) * 0.42 * steep);
+    yr += idle * (-slip * 3.2 + Math.sin(-lean) * 0.6 * steep);
     this.yawRate = yr;
     this.yaw = wrapPi(this.yaw + yr * dt);
 
@@ -131,7 +135,7 @@ export class Rider {
     const grip = lerp(2.4, 10.5, Math.min(1, ae * 1.35)) * lerp(1, 0.74, this.powder) * (1 - 0.74 * this.brake);
     const vR2 = vR * Math.exp(-grip * dt), sa = Math.abs(vR) / (Math.abs(vF) + 0.6);
     const eff = lerp(0.96, 0.3, smooth(0.25, 1.2, sa));
-    vF = (Math.sign(vF) || 1) * Math.sqrt(vF * vF + eff * (vR * vR - vR2 * vR2));
+    vF = (speed < 4 ? 1 : Math.sign(vF) || 1) * Math.sqrt(vF * vF + eff * (vR * vR - vR2 * vR2));
     let dec = (0.0045 + 0.0012 * this.powder - 0.0017 * this.tuck) * vF * vF + 0.22 + 0.55 * this.powder * smooth(0, 10, speed) + ae * ae * 0.35;
     dec += this.brake * (8.5 + speed * 0.16);
     if (this.finished) dec += 5;
@@ -184,9 +188,9 @@ export class Rider {
     this.mode = 'air';
     this.airTime = 0; this.airMax = 0; this.takeoffY = this.pos.y; this.takeS = this.s; this.takeX = this.pos.x;
     this.airYaw = this.yaw; this.spin = 0; this.flip = 0; this.flipV = 0;
-    this.spinV = this.edge * 1.6 + this.yawRate * 0.35;
+    this.spinV = (this.edge * 1.6 + this.yawRate * 0.35) * (pop ? 1 : 0.3);
     this.popped = pop; if (pop) this.charge = 0;
-    this.grabs = {}; this.grab = null; this.grabT = 0; this.airHold = 0; this.spinning = false; this.flipping = false; this.trickRail = this.trickRail || null;
+    this.grabs = {}; this.grab = null; this.grabT = 0; this.airHold = 0; this.spinning = false; this.settle = false; this.flipGoal = 0; this.steer0 = Math.abs(this.steer) > 0.3 ? Math.sign(this.steer) : 0; this.trickRail = this.trickRail || null;
     this.takeN.copy(this.n); this.landN.copy(this.n); this.baseUp.copy(this.n);
     this.pos.y += 0.02; this.predict(); this.airFull = this.tLand;
     this.carve = 0;
@@ -211,7 +215,7 @@ export class Rider {
     v.y -= AIR_G * dt;
     v.multiplyScalar(1 - 0.012 * dt);
     const yv = Math.atan2(v.x, -v.z);
-    v.x += Math.cos(yv) * this.steer * 2.4 * dt; v.z += Math.sin(yv) * this.steer * 2.4 * dt;
+    const push = this.steer * (this.spinning ? 3 : 6.5) * dt; v.x += Math.cos(yv) * push; v.z += Math.sin(yv) * push; // enough to pick a landing
     if (inp.jump) { if (this.airTime > 0.16 || this.popped) this.jumpHeld = true; this.charge = Math.min(1, this.charge + dt / 0.5); }
     else if (this.jumpHeld) {
       this.jumpHeld = false; // late pop: forgive releasing just after the lip
@@ -224,29 +228,29 @@ export class Rider {
     const left = this.tLand, big = this.airFull > 0.5 || this.airTime + left > 0.6;
 
     // --- spin: hold to rotate, let go and it completes to the next clean 180
-    const st = inp.steer;
-    if (big && Math.abs(st) > 0.35) { this.airHold += dt; if (this.airHold > 0.07) this.spinning = true; }
+    //     A turn still held from the snow only counts as a spin off a real pop: rolling over a bump mid-carve is just steering.
+    //     Out of time, he squares the board up by himself.
+    const st = inp.steer, on = Math.abs(st) > 0.35, K = Math.PI, off = this.airYaw + this.spin - yv;
+    if (!on || Math.sign(st) !== this.steer0) this.steer0 = 0;
+    if (big && on && (this.popped || !this.steer0)) { this.airHold += dt; if (this.airHold > (this.steer0 ? 0.16 : 0.09)) this.spinning = true; }
     else this.airHold = 0;
-    if (this.spinning && Math.abs(st) > 0.35) {
+    if (this.spinning && on && !this.settle) { const nx = (st > 0 ? Math.ceil(off / K + 0.06) : Math.floor(off / K - 0.06)) * K; if (Math.abs(nx - off) / 6.6 + 0.16 > left) this.settle = true; }
+    if (this.spinning && on && !this.settle) {
       this.spinV = damp(this.spinV, Math.sign(st) * 7.0 * lerp(0.7, 1, Math.abs(st)), 9, dt);
     } else {
-      const nose = this.airYaw + this.spin, d = nose - yv, dirn = Math.abs(this.spinV) > 2.2 ? Math.sign(this.spinV) : 0;
-      const k = Math.PI, tgt = (dirn ? (dirn > 0 ? Math.ceil((d - 0.5) / k) : Math.floor((d + 0.5) / k)) : Math.round(d / k)) * k;
-      const err = tgt - d, want = clamp(err * 8, -7.6, 7.6);
+      const d = off, dirn = Math.abs(this.spinV) > 2.2 ? Math.sign(this.spinV) : 0;
+      const k = K; let tgt = (dirn ? (dirn > 0 ? Math.ceil((d - 0.5) / k) : Math.floor((d + 0.5) / k)) : Math.round(d / k)) * k;
+      if (Math.abs(tgt - d) / 7 + 0.12 > left) tgt = Math.round(d / k) * k;
+      const err = tgt - d, want = clamp(err * 9, -9, 9);
       this.spinV = damp(this.spinV, want, 12, dt);
     }
     this.spin += this.spinV * dt;
 
-    // --- flips: same idea about the travel axis (negative = front flip)
-    const fi = inp.down - inp.up;
-    if (big && Math.abs(fi) > 0.5 && this.airTime > 0.06) { this.flipping = true; this.flipV = damp(this.flipV, Math.sign(fi) * 6.7, 8, dt); }
-    else {
-      const k = Math.PI * 2, dirn = Math.abs(this.flipV) > 2.5 ? Math.sign(this.flipV) : 0;
-      let tgt = Math.round(this.flip / k) * k;
-      if (dirn > 0 && this.flip % k > 1.5) tgt = Math.ceil(this.flip / k) * k;
-      if (dirn < 0 && -this.flip % k > 1.5) tgt = Math.floor(this.flip / k) * k;
-      this.flipV = damp(this.flipV, clamp((tgt - this.flip) * 7, -7.4, 7.4), 11, dt);
-    }
+    // --- flips: only ever on the flip button. One press is one whole flip, turned at the pace the air time asks for; keep
+    //     holding for another. It never starts one there is no time to finish. (negative = front flip)
+    const TAU = Math.PI * 2; let rem = this.flipGoal - this.flip;
+    if ((inp.flip || this.flipBuf > 0) && this.airTime > 0.05 && Math.abs(rem) < 1.2 && left > (TAU + Math.abs(rem)) / 10.5 + 0.16) { this.flipBuf = 0; const dir = Math.sign(this.flipGoal) || (inp.up > 0.4 ? -1 : 1); this.flipGoal += dir * TAU; rem += dir * TAU; }
+    this.flipV = damp(this.flipV, Math.sign(rem) * Math.min(Math.abs(rem) * 9, clamp(Math.abs(rem) / Math.max(left - 0.2, 0.05), 6, 12.5)), 13, dt);
     this.flip += this.flipV * dt;
 
     // --- grabs
@@ -289,13 +293,13 @@ export class Rider {
       grabs: this.grabs, impact: vn, err: Math.abs(err), height: this.airMax, dist: Math.hypot(this.pos.x - this.takeX, this.s - this.takeS), wasSwitch: this.switch, rail: this.trickRail,
     };
     this.trickRail = null;
-    if (flipErr > 1.15 || vn > 19 || (Math.abs(err) > 1.25 && this.airTime > 0.7)) { this.crash('bail'); return; }
+    if (flipErr > 1.4 || vn > 38 || (Math.abs(err) > 1.4 && this.airTime > 0.7)) { this.crash('bail'); return; }
     if (k & 1) this.switch = !this.switch;
     this.yaw = wrapPi(yv + err * 0.85);
     const sp = v.length();
     v.addScaledVector(n, vn);
     // clean landings keep their speed, crooked ones scrub it
-    const keep = lerp(1, 0.7, smooth(0.35, 1.2, Math.abs(err))) * lerp(1, 0.86, smooth(8, 17, vn));
+    const keep = lerp(1, 0.7, smooth(0.35, 1.2, Math.abs(err))) * lerp(1, 0.86, smooth(8, 17, vn)) * lerp(1, 0.75, smooth(19, 34, vn));
     const after = Math.max(v.length(), sp * 0.9) * keep;
     v.setLength(Math.max(after, 0.1));
     this.mode = 'ground'; this.impact = vn; this.landErr = err; this.edgeS.set(clamp(-err * 0.6, -0.5, 0.5)); this.carve = 0; this.grab = null;
@@ -374,9 +378,13 @@ export class Rider {
         const dx = x - c.x, ds = s - c.s, d = Math.hypot(dx, ds);
         if (d < c.r + 0.34 && this.pos.y < c.top) {
           const nx = dx / (d || 1), ns = ds / (d || 1), into = -(this.vel.x * nx - this.vel.z * ns);
-          if (into > 6.5) { this.pos.x += nx * 0.3; this.pos.z -= ns * 0.3; this.crash(c.kind || 'tree'); return; }
+          if (into > 9) { this.pos.x += nx * 0.3; this.pos.z -= ns * 0.3; this.crash(c.kind || 'tree'); return; }
           if (into > 0) { this.vel.x += nx * into * 1.4; this.vel.z -= ns * into * 1.4; this.emit('bump', { x: c.x, s: c.s }); }
           this.pos.x = c.x + nx * (c.r + 0.35); this.pos.z = -(c.s + ns * (c.r + 0.35));
+          // slide round it, on the downhill side: nobody gets pinned against a trunk
+          let tx = -ns, ts = nx; const mid = this.terrain.at(s).c - x; if (Math.abs(ts) > 0.25 ? ts < 0 : tx * mid < 0) { tx = -tx; ts = -ts; }
+          const along = this.vel.x * tx - this.vel.z * ts;
+          if (along < 3.5 && this.mode === 'ground') { this.vel.x += tx * (3.5 - along); this.vel.z -= ts * (3.5 - along); this.yaw = wrapPi(this.yaw + wrapPi(Math.atan2(tx, ts) - this.yaw) * 0.5); }
         } else if (d < c.r + 1.5 && this.speed > 13 && this.nearCd <= 0 && this.pos.y < c.top - 1 && this.mode !== 'rail') {
           this.nearCd = 0.7; this.flow = Math.min(1, this.flow + 0.06); this.emit('near', { x: c.x, s: c.s });
         }

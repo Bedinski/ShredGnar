@@ -22,6 +22,7 @@ const DESK = !Input.touchFirst(); // a computer: allow every pixel of a 4K scree
 const QUALITY = { Low: { grid: 28, samples: 0, px: 1.3e6, spray: 0.45, snow: 1500 }, Medium: { grid: 40, samples: 4, px: DESK ? 3.7e6 : 2.4e6, spray: 0.75, snow: 3000 }, High: { grid: 48, crags: 8, samples: 4, px: DESK ? 8.9e6 : 5e6, spray: 1, snow: 5000 } };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('shredgnar.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('shredgnar.' + k, JSON.stringify(v)); } catch { /* private mode */ } } };
 
+const REDO = [0, 'Keep holding R to restart'];
 const FIVE = [0, 'Ride close past the yeti for a high five'];
 
 class Game {
@@ -40,10 +41,10 @@ class Game {
     this.scene.add(this.snow.group, this.sky.mesh, this.props.group, this.spray.group, this.flakes.mesh, this.rig.group, this.yeti.group);
     this.pipe.shadowScene.add(this.rig.shadow, this.props.shadow, this.yeti.shadow);
     this.chase = new ChaseCam(this.camera); this.audio = new Audio(); this.input = new Input(canvas);
-    this.inp = { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null };
+    this.inp = { steer: 0, up: 0, down: 0, jump: false, boost: false, flip: 0, grab: null };
     this.best = store.get('best', {}); this.fived = store.get('five', false); this.audio.muted = store.get('muted', false); this.idx = clamp(store.get('resort', 0), 0, RESORTS.length - 1);
     this.hud = new Hud(document.getElementById('ui'), RESORTS, { pick: (i) => { this.audio.start(); this.audio.play('ui'); this.pickSoon(i); }, start: () => this.start(), pause: () => this.togglePause(), menu: () => this.toMenu(), mute: () => this.toggleMute(), quality: () => this.cycleQuality(), full: () => this.fullscreen(), nextResort: () => { this.toMenu((this.idx + 1) % RESORTS.length); } });
-    this.input.bindButton(document.getElementById('bJ'), 'jump'); { const G = Object.keys(GRABS); let n = 0; this.input.bindButton(document.getElementById('bG'), 'grab', () => G[n++ % G.length]); } this.input.bindButton(document.getElementById('bB'), 'boost');
+    this.input.bindButton(document.getElementById('bJ'), 'jump'); this.input.bindButton(document.getElementById('bG'), 'grab', () => this.input.nextGrab()); this.input.bindButton(document.getElementById('bB'), () => (this.input.air ? 'flip' : 'boost')); // boost only works on snow, so in the air the same button flips
     this.input.on.key = (c, e) => this.key(c, e); this.input.on.blur = () => { if (this.state === 'play') this.togglePause(); }; this.input.stick = document.getElementById('stick');
     this.input.on.visible = (v) => { const c = this.audio.ctx; if (!v) c?.suspend?.(); else if (this.state !== 'pause') c?.resume?.(); this.lastT = performance.now(); };
     document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) return; navigator.keyboard?.unlock?.(); if (!this.leaving && this.state === 'play') this.togglePause(); this.leaving = false; }); // where Esc is taken by the browser, it still pauses
@@ -100,8 +101,8 @@ class Game {
   toMenu(i = this.idx) { this.state = 'menu'; this.audio.ctx?.resume?.(); this.input.release(); this.hud.mode('menu'); this.hud.hint(''); this.white = 1; if (i !== this.idx) this.load(i); else this.pick(i); this.attract(); this.frameView(); }
   placeRider(s, v) { const r = this.rider; r.reset(s, v); r.lastRail = null; r.events.length = 0; this.trails.reset(); this.spray.reset(); this.rig.snap(); this.acc = 0; this.rp.copy(r.pos); this.rq.copy(r.q); this.chase.snap(r, r.pos); this.yeti.reset(s); this.cut = true; }
   start() {
-    this.flushPick(); this.input.release('jump'); this.audio.start(); this.audio.play('go'); this.auto = null; this.state = 'play'; this.hud.mode('play'); this.frameView(); this.score = this.newScore(); this.placeRider(9, 9); this.white = 0.9; this.runT = 0; this.doneT = 0; this.canvas.focus?.();
-    const seen = store.get('runs', 0); store.set('runs', seen + 1); this.tips = seen < 3 ? (this.input.device === 'touch' ? [[1, 'Drag left and right to carve'], [7, 'Hold Pop, let go at the lip of a jump'], [14, 'In the air: drag to spin or flip, hold Grab'], [22, 'Hold Boost to burn flow for speed']] : this.input.device === 'pad' ? [[1, 'Left stick to carve. Hold the edge, then switch.'], [8, 'Hold A to load up, let go at the lip of a jump'], [15, 'In the air: stick to spin or flip, X Y B to grab'], [23, 'Right trigger burns flow for speed']] : [[1, 'A and D to carve. Hold the edge, then switch.'], [8, 'Hold Space to load up, let go at the lip of a jump'], [15, 'In the air: A D spin, W S flip, J K L grab'], [23, 'Shift or E burns flow for speed']]) : [];
+    this.flushPick(); this.input.release('jump'); this.audio.start(); this.audio.play('go'); this.auto = null; this.state = 'play'; this.hud.mode('play'); this.frameView(); this.score = this.newScore(); this.placeRider(9, 9); this.white = 0.9; this.runT = 0; this.redo = -1; this.doneT = 0; this.canvas.focus?.();
+    const seen = store.get('rides', 0); store.set('rides', seen + 1); this.tips = seen < 3 ? (this.input.device === 'touch' ? [[1, 'Drag left and right to carve'], [7, 'Hold Pop, let go at the lip of a jump'], [14, 'In the air: drag to spin, tap Flip, hold Grab'], [22, 'Hold Boost to burn flow for speed']] : this.input.device === 'pad' ? [[1, 'Left stick to carve. Hold the edge, then switch.'], [8, 'Hold A to load up, let go at the lip of a jump'], [15, 'In the air: stick to spin, B to flip, X or Y to grab'], [23, 'Right trigger burns flow for speed']] : [[1, 'A and D to carve. Hold the edge, then switch.'], [8, 'Hold Space to load up, let go at the lip of a jump'], [15, 'In the air: A D to spin, Q to flip, hold E to grab'], [23, 'Hold Shift to burn flow for speed']]) : [];
   }
   togglePause() { if (this.state === 'play') { this.state = 'pause'; this.input.release('jump'); this.hud.pause(); this.audio.ctx?.suspend?.(); } else if (this.state === 'pause') { this.state = 'play'; this.input.release('jump'); this.hud.mode('play'); this.audio.ctx?.resume?.(); this.lastT = performance.now(); } }
   toggleMute() { this.audio.start(); this.audio.setMuted(!this.audio.muted); store.set('muted', this.audio.muted); this.hud.setOptions(this.audio.muted, this.qName); }
@@ -113,7 +114,7 @@ class Game {
     if (c === 'KeyM') this.toggleMute(); if (c === 'KeyF') this.fullscreen();
     if (this.state === 'menu') { const d = c === 'ArrowDown' || c === 'KeyS' || c === 'PadR' ? 1 : c === 'ArrowUp' || c === 'KeyW' || c === 'PadL' ? -1 : 0; if (d) { this.audio.play('ui'); this.pick((this.idx + d + RESORTS.length) % RESORTS.length); } const f = document.activeElement, on = f instanceof HTMLButtonElement, picked = f?.classList.contains('run') && +f.dataset.i === this.idx; if (c === 'PadA' || ((c === 'Enter' || c === 'Space') && (!on || picked))) { e?.preventDefault(); this.start(); } return; }
     if (c === 'Escape') { if (this.state === 'done') this.toMenu(); else this.togglePause(); }
-    if (c === 'KeyR' && this.state !== 'menu') this.start();
+    if (c === 'KeyR') { if (e && this.state === 'play') this.redo = this.runT; else this.start(); } // R is next to E: mid-run it takes a hold
     if (c === 'PadA') { if (this.state === 'done') this.start(); else if (this.state === 'pause') this.togglePause(); } if (c === 'PadB' && this.state !== 'play') this.toMenu();
   }
 
@@ -127,11 +128,11 @@ class Game {
 
   // --- autopilot (menu backdrop, and a repeatable test rider) ------------
   drive(inp) {
-    const r = this.rider, T = this.terrain, s = r.s, a = this.auto, sp = Math.max(8, r.speed), la = 7 + sp * 0.62, p = T.at(s + la), L = this.def.length; inp.steer = 0; inp.up = inp.down = 0; inp.jump = false; inp.boost = false; inp.grab = null;
-    if (r.mode === 'air') { const k = a.trick; if (k && r.airFull > 0.8) { if (r.tLand > 0.42 && r.airTime > 0.05) { inp.steer = k.spin * (Math.abs(r.spin) < k.turns * Math.PI - 0.9 ? 1 : 0); if (k.flip && Math.abs(r.flip) < 4.4) inp[k.flip] = 1; } if (r.airTime > 0.22 && r.tLand > 0.3) inp.grab = k.grab; } return; }
+    const r = this.rider, T = this.terrain, s = r.s, a = this.auto, sp = Math.max(8, r.speed), la = 7 + sp * 0.62, p = T.at(s + la), L = this.def.length; inp.steer = 0; inp.up = inp.down = 0; inp.jump = false; inp.boost = false; inp.flip = 0; inp.grab = null;
+    if (r.mode === 'air') { const k = a.trick; if (k && r.airFull > 0.8) { if (r.tLand > 0.42 && r.airTime > 0.05) { inp.steer = k.spin * (Math.abs(r.spin) < k.turns * Math.PI - 0.9 ? 1 : 0); if (k.flip && Math.abs(r.flip) < 4.4) inp.flip = 1; } if (r.airTime > 0.22 && r.tLand > 0.3) inp.grab = k.grab; } return; }
     let jump = null; for (const f of T.features) if (f.t === 'kicker' && f.s + f.len > s + 1 && f.s - s < la * 2.4 && Math.abs(f.x - r.pos.x) < 17 && (!jump || Math.abs(f.x - r.pos.x) < Math.abs(jump.x - r.pos.x))) jump = f;
     const amp = p.w * 0.44, wave = amp * Math.sin((s + la) / 15.5 + a.phase); let tx = p.c + wave;
-    if (jump) { const lip = jump.s + jump.len, m = smooth(la * 2.2, la * 0.9, jump.s - s); tx = lerp(tx, jump.x + jump.dx * (s + la - jump.s), m); const left = lip - s; inp.jump = left < sp * 0.5 && left > sp * 0.02 + 0.35; if (left < 6 && !a.armed) { a.armed = true; const n = (a.n = (a.n || 0) + 1), G = ['indy', 'method', 'melon', 'stale', 'mute']; a.trick = { spin: n % 2 ? -1 : 1, turns: 1 + (n % 3), grab: G[n % 5], flip: n % 4 === 3 ? 'down' : null }; } } else a.armed = false;
+    if (jump) { const lip = jump.s + jump.len, m = smooth(la * 2.2, la * 0.9, jump.s - s); tx = lerp(tx, jump.x + jump.dx * (s + la - jump.s), m); const left = lip - s; inp.jump = left < sp * 0.5 && left > sp * 0.02 + 0.35; if (left < 6 && !a.armed) { a.armed = true; const n = (a.n = (a.n || 0) + 1), G = ['indy', 'method', 'melon', 'stale', 'mute']; a.trick = { spin: n % 2 ? -1 : 1, turns: 1 + (n % 3), grab: G[n % 5], flip: n % 4 === 3 }; } } else a.armed = false;
     for (let k = 1; k < 5; k++) { const q = s + k * 5, cs = Math.floor(q / 8), cx = Math.floor(r.pos.x / 8); for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const c of this.props.colliders.get((cs + j) * 4096 + cx + i + 2048) || []) { const dx = r.pos.x + (tx - r.pos.x) * ((c.s - s) / la) - c.x; if (c.s > s + 1 && Math.abs(dx) < 2.4) tx += (dx >= 0 ? 1 : -1) * (3.4 - Math.abs(dx)); } }
     const want = Math.atan2(tx - r.pos.x, la); inp.steer = clamp(wrapPi(want - r.yaw) * 2.6, -1, 1); if (s > L * 0.9 && this.state === 'menu') this.attract();
   }
@@ -201,8 +202,9 @@ class Game {
   live() { const r = this.rider; if (r.mode === 'rail') return `${r.railMax > 0.9 ? 'Boardslide' : '50-50'}  ${Math.round((160 + r.railT * 230) / 10) * 10}`; if (r.mode !== 'air' || r.airTime < 0.3) return ''; const d = Math.round(Math.abs(r.spin) / Math.PI) * 180, f = Math.round(Math.abs(r.flip) / 6.283 - 0.15); return [f ? (r.flip > 0 ? 'Backflip' : 'Frontflip') : '', d ? `${d}` : '', r.grab ? GRABS[r.grab].name : ''].filter(Boolean).join(' '); }
 
   simulate(dt) {
-    const r = this.rider, play = this.state === 'play'; if (this.auto) this.drive(this.inp); else { this.input.air = r.mode === 'air'; this.input.read(this.inp); }
-    if (r.finished) Object.assign(this.inp, { steer: 0, up: 0, down: this.doneT > 0.35 ? 1 : 0, jump: false, boost: false, grab: null });
+    const r = this.rider, play = this.state === 'play'; if (play && this.redo >= 0) { if (!this.input.keys.has('KeyR')) this.redo = -1; else if (this.runT - this.redo > 0.45) this.start(); }
+    if (this.auto) this.drive(this.inp); else { this.input.air = r.mode === 'air'; this.input.read(this.inp); }
+    if (r.finished) Object.assign(this.inp, { steer: 0, up: 0, down: this.doneT > 0.35 ? 1 : 0, jump: false, boost: false, flip: 0, grab: null });
     if (this.testInput) Object.assign(this.inp, this.testInput(this) || {});
     this.acc += dt; let n = 0; while (this.acc >= H && n < 12) { r.step(H, this.inp); this.acc -= H; n++; this.contact(H); } if (n === 12) this.acc = 0; if (n) this.input.taps.clear();
     const a = this.acc / H; this.rp.copy(r.prevPos).lerp(r.pos, a); this.rq.copy(r.prevQ).slerp(r.q, a);
@@ -210,7 +212,7 @@ class Game {
     if (play) {
       const S = this.score; if (!r.finished) S.time += dt; this.runT += dt; S.top = Math.max(S.top, r.speed); if (r.mode === 'ground' && S.chain > 0) { S.chain = Math.max(0, S.chain - dt / 6); if (S.chain === 0) S.mult = 1; }
       S.shown = Math.abs(S.total - S.shown) < 1 ? S.total : damp(S.shown, S.total, 9, dt);
-      const Y = this.yeti, tip = !this.fived && Y.on && Y.act === 'five' && Y.ds > 6 && Y.ds < 85 && !r.finished ? FIVE : this.tips.filter((q) => this.runT > q[0] && this.runT < q[0] + 5.2)[0]; if (tip !== this.tip) { this.tip = tip; this.hud.hint(tip ? tip[1] : ''); }
+      const Y = this.yeti, tip = this.redo >= 0 ? REDO : !this.fived && Y.on && Y.act === 'five' && Y.ds > 6 && Y.ds < 85 && !r.finished ? FIVE : this.tips.filter((q) => this.runT > q[0] && this.runT < q[0] + 5.2)[0]; if (tip !== this.tip) { this.tip = tip; this.hud.hint(tip ? tip[1] : ''); }
       if (!r.finished && r.s > this.def.length) { r.finished = true; this.doneT = 0; this.audio.play('go'); } if (r.finished) { this.doneT += dt; if (this.doneT > 2.4) this.finish(); }
     }
   }
