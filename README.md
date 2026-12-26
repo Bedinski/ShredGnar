@@ -20,7 +20,7 @@ A stylised, lightly cel-shaded snowboarding game that runs in the browser. Four 
 | **Shift** | spend flow on speed | |
 | **R**, **M**, **Esc** | restart, mute, pause | |
 
-Gamepads and touch work too.
+On a phone or tablet, your left thumb steers from anywhere on the left (push up to tuck, down to brake, or flip in the air) and your right thumb has **Pop**, **Grab** and **Boost**. It plays upright or sideways; Add to Home Screen gives you the whole screen. Gamepads work too.
 
 ## Running it locally
 
@@ -38,4 +38,4 @@ npm run build    # one self-contained dist/index.html
 - **The rider** is sculpted from distance fields at load and posed every frame with IK from the physics state (`src/rider/`).
 - **Resorts** are data: slope profile, line, features and light (`src/world/resorts.js`).
 
-Built with [three.js](https://threejs.org) and Vite. The game ships no image, model or audio files: everything is generated.
+Built with [three.js](https://threejs.org) and Vite. Apart from the app icon, the game ships no image, model or audio files: everything is generated.

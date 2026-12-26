@@ -6,6 +6,9 @@ const GLYPH = {
   double: '<path d="M13 5 26 20 13 35 0 20Z" fill="#14161d" stroke="#fff" stroke-width="2.6"/><path d="M27 5 40 20 27 35 14 20Z" fill="#14161d" stroke="#fff" stroke-width="2.6"/>',
   park: '<path d="M8 4h24a5 5 0 0 1 5 5v22a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5Z" fill="#f28a1c" stroke="#fff" stroke-width="3"/>',
 };
+// both sets are in the page; the body's .touch class picks one
+const KEYS = '<div class="keys"><b>A D</b><span>carve, or spin in the air</span><b>W S</b><span>tuck and brake, or flip in the air</span><b>Space</b><span>hold to load, release to pop</span><b>J K L</b><span>grabs (also U I O P)</span><b>Shift</b><span>spend flow on speed</span><b>R M Esc</b><span>restart, mute, pause</span></div>'
+  + '<div class="keys tk"><b>Drag</b><span>left side: carve, or spin in the air</span><b>Up, down</b><span>tuck and brake, or flip in the air</span><b>Pop</b><span>hold to load, release at the lip</span><b>Grab</b><span>hold in the air, new grab each time</span><b>Boost</b><span>spend flow on speed</span></div>';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -23,32 +26,38 @@ export class Hud {
       <div id="note" class="st"></div><div id="live" class="st"></div>
       <div id="speed" class="st"><b>0</b><span>km/h</span><div id="flow"><i></i></div></div>
       <div id="hint" style="opacity:0"></div>
-      <div id="pads"><button id="bJ">Pop</button><button id="bG">Grab</button><button id="bB">Boost</button><button id="bP" aria-label="Pause">II</button></div>
+      <div id="stick" aria-hidden="true"><i></i></div>
+      <div id="pads"><button id="bJ">Pop</button><button id="bG">Grab</button><button id="bB">Boost</button><button id="bP" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg></button></div>
     </div>
     <div id="menu"><section class="board">
       <h1>Shred<br>Gnar</h1>
-      <div class="runs">${resorts.map((r, i) => `<button class="run" id="run-${r.id}" data-i="${i}" aria-pressed="false"><svg viewBox="0 0 40 40" aria-hidden="true">${GLYPH[r.grade]}</svg><span><b>${esc(r.name)}</b><small>${esc(r.place)}, ${esc(r.gradeName.toLowerCase())}</small></span><i></i></button>`).join('')}</div>
+      <div class="lodge"><div class="runs">${resorts.map((r, i) => `<button class="run" id="run-${r.id}" data-i="${i}" aria-pressed="false"><svg viewBox="0 0 40 40" aria-hidden="true">${GLYPH[r.grade]}</svg><span><b>${esc(r.name)}</b><small>${esc(r.place)}, ${esc(r.gradeName.toLowerCase())}</small></span><i></i></button>`).join('')}</div>
       <div class="facts"><p></p><dl><div><dt>Vertical</dt><dd id="fV"></dd></div><div><dt>Run</dt><dd id="fL"></dd></div><div><dt>Snow</dt><dd id="fS"></dd></div></dl></div>
       <button class="go" id="go"><span>Drop in</span><svg viewBox="0 0 34 34" aria-hidden="true"><path d="M4 8c9 0 8 18 26 18M21 17l10 9-12 5" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <div class="keys"><b>A D</b><span>carve, or spin in the air</span><b>W S</b><span>tuck and brake, or flip in the air</span><b>Space</b><span>hold to load, release to pop</span><b>J K L</b><span>grabs (also U I O P)</span><b>Shift</b><span>spend flow on speed</span><b>R M Esc</b><span>restart, mute, pause</span></div>
-      <div class="keys tk"><b>Drag</b><span>left side: carve, or spin in the air</span><b>Up, down</b><span>tuck and brake, or flip in the air</span><b>Pop</b><span>hold to load, release at the lip</span><b>Grab</b><span>hold in the air for style</span><b>Boost</b><span>spend flow on speed</span></div>
-      <div class="opts"><button class="chip" id="oS"></button><button class="chip" id="oQ"></button></div>
+      ${KEYS}
+      <div class="opts"><button class="chip" id="oS"></button><button class="chip" id="oQ"></button><button class="chip" id="oF" hidden></button></div></div>
     </section></div><div id="over"></div>`;
     this.menu = $('#menu'); this.hud = $('#hud'); this.over = $('#over');
-    this.e = { score: $('#score b'), mult: $('#score span'), chain: $('#chain'), chainI: $('#chain i'), speed: $('#speed b'), flow: $('#flow'), flowI: $('#flow i'), clock: $('#clock'), trick: $('#trick'), tn: $('#trick .n'), tp: $('#trick .p'), live: $('#live'), note: $('#note'), hint: $('#hint'), line: $('#line svg') };
+    this.e = { score: $('#score b'), mult: $('#score span'), chain: $('#chain'), chainI: $('#chain i'), speed: $('#speed b'), flow: $('#flow'), flowI: $('#flow i'), clock: $('#clock'), trick: $('#trick'), tn: $('#trick .n'), tp: $('#trick .p'), live: $('#live'), note: $('#note'), hint: $('#hint'), line: $('#line svg'), pads: $('#pads'), bJ: $('#bJ'), bB: $('#bB') };
     root.querySelectorAll('.run').forEach((b) => b.addEventListener('click', () => cb.pick(+b.dataset.i)));
     $('#go').addEventListener('click', () => cb.start()); $('#oS').addEventListener('click', () => cb.mute()); $('#oQ').addEventListener('click', () => cb.quality());
     $('#bP').addEventListener('click', () => cb.pause());
+    if (document.fullscreenEnabled) { // Android and tablets; iPhones get the same from Add to Home Screen
+      const f = $('#oF'), lab = () => (f.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'); f.hidden = false; lab(); document.addEventListener('fullscreenchange', lab);
+      f.addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' }))?.catch?.(() => {}));
+    }
     this.last = {};
   }
-  setOptions(muted, q) { $('#oS').textContent = muted ? 'Sound off' : 'Sound on'; $('#oQ').textContent = `Graphics: ${q}`; }
+  setOptions(muted, q) { this.sound = muted ? 'Sound off' : 'Sound on'; $('#oS').textContent = this.sound; const p = $('#pS'); if (p) p.textContent = this.sound; $('#oQ').textContent = `Graphics: ${q}`; }
   theme(def) {
     const s = document.documentElement.style, h = (c) => '#' + c.toString(16).padStart(6, '0'), t = { bluebird: ['#143463', '#fbf6ea', '#f2542d'], yukimori: ['#2b2a5e', '#fff1ee', '#e8456b'], colduloup: ['#2a2145', '#fff0dc', '#e2622f'], revontuli: ['#0c1734', '#e9fff8', '#d83c96'] }[def.id];
-    s.setProperty('--ink', t[0]); s.setProperty('--paper', t[1]); s.setProperty('--hot', t[2]);
+    s.setProperty('--ink', t[0]); s.setProperty('--paper', t[1]); s.setProperty('--hot', t[2]); $('meta[name=theme-color]')?.setAttribute('content', t[0]);
   }
+  /** Instant feedback for a tap; select() fills in the rest once the hill is built. */
+  mark(i) { this.theme(this.resorts[i]); document.querySelectorAll('.run').forEach((b, k) => b.setAttribute('aria-pressed', k === i)); }
   select(i, def, stats, best) {
-    this.theme(def);
-    document.querySelectorAll('.run').forEach((b, k) => { b.setAttribute('aria-pressed', k === i); const v = best[this.resorts[k].id]; $('i', b).textContent = v ? fmt(v.score) : ''; });
+    this.mark(i);
+    document.querySelectorAll('.run').forEach((b, k) => { const v = best[this.resorts[k].id]; $('i', b).textContent = v ? fmt(v.score) : ''; });
     $('.facts p').textContent = def.blurb; $('#fV').textContent = `${stats.drop} m`; $('#fL').textContent = `${(def.length / 1000).toFixed(1)} km`;
     $('#fS').textContent = def.snow.powder > 0.8 ? 'Deep powder' : def.snow.powder > 0.3 ? 'Wind-buffed' : 'Corduroy';
     const N = 40, pts = Array.from({ length: N + 1 }, (_, k) => stats.path(k / N)), mx = Math.max(...pts.map(Math.abs), 20); this.pathPts = pts.map((p) => 23 + (p / mx) * 17);
@@ -56,7 +65,7 @@ export class Hud {
     this.e.line.innerHTML = `<path d="${d}" fill="none" stroke="${getComputedStyle(document.documentElement).getPropertyValue('--ink')}" stroke-width="11" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle r="9" fill="var(--hot)" stroke="var(--ink)" stroke-width="4"/>`;
     this.dot = $('circle', this.e.line);
   }
-  mode(m) { this.menu.classList.toggle('off', m !== 'menu'); this.menu.inert = m !== 'menu'; this.hud.classList.toggle('off', m === 'menu' || m === 'done'); if (m !== 'pause' && m !== 'done') this.over.innerHTML = ''; if (m === 'menu') { this.e.trick.className = 'gone st'; } }
+  mode(m) { this.hud.classList.remove('still'); this.menu.classList.toggle('off', m !== 'menu'); this.menu.inert = m !== 'menu'; this.hud.classList.toggle('off', m === 'menu' || m === 'done'); if (m !== 'pause' && m !== 'done') this.over.innerHTML = ''; if (m === 'menu') { this.e.trick.className = 'gone st'; } }
   set(k, v, fn) { if (this.last[k] !== v) { this.last[k] = v; fn(v); } }
   update(g) {
     const e = this.e;
@@ -64,23 +73,26 @@ export class Hud {
     this.set('mu', g.mult, (v) => { e.mult.textContent = v > 1 ? `×${v}` : ''; if (v > 1) e.mult.animate?.([{ transform: 'scale(1.7)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'ease-out' }); });
     e.chain.style.opacity = g.chain > 0 && g.mult > 1 ? 1 : 0; e.chainI.style.transform = `scaleX(${g.chain.toFixed(3)})`;
     e.flowI.style.transform = `scaleX(${g.flow.toFixed(3)})`; this.set('ff', g.flow > 0.97, (v) => e.flow.classList.toggle('full', v)); this.set('fo', g.boost, (v) => e.flow.classList.toggle('on', v));
+    this.set('ch', Math.round(g.charge * 40), (v) => e.bJ.style.setProperty('--v', v / 40)); this.set('fl', Math.round(g.flow * 60), (v) => e.bB.style.setProperty('--v', v / 60));
+    this.set('pc', `${g.air ? 'air' : ''} ${g.flow > 0.97 ? 'full' : ''} ${g.flow < 0.06 ? 'dry' : ''}`, (v) => (e.pads.className = v));
     this.set('ck', clock(g.time), (v) => (e.clock.textContent = v));
     this.set('lv', g.live, (v) => { e.live.textContent = v || e.live.textContent; e.live.style.opacity = v ? 1 : 0; });
     if (this.dot) { const k = Math.min(1, Math.max(0, g.prog)) * 40, i = Math.min(39, Math.floor(k)), x = this.pathPts[i] + (this.pathPts[i + 1] - this.pathPts[i]) * (k - i); this.dot.setAttribute('cx', x.toFixed(1)); this.dot.setAttribute('cy', (k * 7.5).toFixed(1)); }
   }
   trick(name, pts, bad) { const t = this.e.trick; this.e.tn.textContent = name; this.e.tp.textContent = pts || ''; t.className = 'st'; void t.offsetWidth; t.className = 'st pop' + (bad ? ' bad' : ''); clearTimeout(this.tt); this.tt = setTimeout(() => t.classList.add('gone'), 1500); }
   note(s) { const n = this.e.note; n.textContent = s; n.style.opacity = 1; clearTimeout(this.nt); this.nt = setTimeout(() => (n.style.opacity = 0), 750); }
-  hint(s) { const h = this.e.hint; if (s) h.textContent = s; h.style.opacity = s ? 1 : 0; }
+  hint(s) { const h = this.e.hint; if (s) h.textContent = s; h.style.opacity = s ? 1 : 0; this.hud.classList.toggle('tip', !!s); }
   pause() {
-    this.over.innerHTML = `<div class="sheet"><div class="ticket" role="dialog" aria-label="Paused"><h2>Paused</h2><p>The mountain can wait.</p><div class="row"><button class="go" id="pR">Keep riding</button></div><div class="row" style="margin-top:16px"><button class="chip" id="pA">Restart run</button><button class="chip" id="pM">Resorts</button><button class="chip" id="pS">Toggle sound</button></div></div></div>`;
-    $('#pR').onclick = () => this.cb.pause(); $('#pA').onclick = () => this.cb.start(); $('#pM').onclick = () => this.cb.menu(); $('#pS').onclick = () => this.cb.mute(); $('#pR').focus();
+    this.hud.classList.add('still');
+    this.over.innerHTML = `<div class="sheet"><div class="ticket paused" role="dialog" aria-label="Paused"><h2>Paused</h2><p>The mountain can wait.</p>${KEYS}<div class="acts"><button class="go" id="pR">Keep riding</button><div class="row"><button class="chip" id="pA">Restart run</button><button class="chip" id="pM">Resorts</button><button class="chip" id="pS">${this.sound}</button></div></div></div></div>`;
+    $('#pR').onclick = () => this.cb.pause(); $('#pA').onclick = () => this.cb.start(); $('#pM').onclick = () => this.cb.menu(); $('#pS').onclick = () => this.cb.mute(); $('#pR').focus({ preventScroll: true });
   }
   results(def, r) {
     const M = { Gold: ['#ffc933', '#c98a00'], Silver: ['#d5dfec', '#8696ad'], Bronze: ['#e39a62', '#9c5a2b'] }[r.medal];
-    this.over.innerHTML = `<div class="sheet"><div class="ticket" role="dialog" aria-label="Run complete">${M ? `<svg class="medal" viewBox="0 0 92 92" role="img" aria-label="${r.medal} medal"><path d="M26 2h16l8 34H36ZM66 2H50l-8 34h14Z" fill="var(--hot)"/><circle cx="46" cy="60" r="29" fill="${M[0]}" stroke="${M[1]}" stroke-width="4"/><path d="M29 70 41 50l6 9 5-7 12 18Z" fill="${M[1]}"/></svg>` : ''}
-      <h2>${esc(def.name)}</h2><p>${r.record ? 'New best run.' : r.best ? `Best so far ${fmt(r.best)}.` : 'Run complete.'}</p><div class="big">${fmt(r.score)}</div>
+    this.over.innerHTML = `<div class="sheet"><div class="ticket done" role="dialog" aria-label="Run complete">
+      <div class="top">${M ? `<svg class="medal" viewBox="0 0 92 92" role="img" aria-label="${r.medal} medal"><path d="M26 2h16l8 34H36ZM66 2H50l-8 34h14Z" fill="var(--hot)"/><circle cx="46" cy="60" r="29" fill="${M[0]}" stroke="${M[1]}" stroke-width="4"/><path d="M29 70 41 50l6 9 5-7 12 18Z" fill="${M[1]}"/></svg>` : ''}<h2>${esc(def.name)}</h2><p>${r.record ? 'New best run.' : r.best ? `Best so far ${fmt(r.best)}.` : 'Run complete.'}</p><div class="big">${fmt(r.score)}</div></div>
       <table><tbody>${[['Time', clock(r.time)], ['Top speed', `${Math.round(r.top * 3.6)} km/h`], ['Best trick', r.bestTrick ? `${r.bestTrick.name}, ${fmt(r.bestTrick.pts)}` : 'None landed'], ['Longest air', `${r.air.toFixed(1)} s`], [r.next ? `Next medal` : 'Medal', r.next || 'Gold, nothing left to prove']].map((q) => `<tr><td>${q[0]}</td><td>${esc(q[1])}</td></tr>`).join('')}</tbody></table>
-      <div class="row"><button class="go" id="rA">Ride again</button></div><div class="row" style="margin-top:16px"><button class="chip" id="rM">Resorts</button><button class="chip" id="rN">Next resort</button></div></div></div>`;
-    $('#rA').onclick = () => this.cb.start(); $('#rM').onclick = () => this.cb.menu(); $('#rN').onclick = () => this.cb.nextResort(); $('#rA').focus();
+      <div class="acts"><button class="go" id="rA">Ride again</button><div class="row"><button class="chip" id="rM">Resorts</button><button class="chip" id="rN">Next resort</button></div></div></div></div>`;
+    $('#rA').onclick = () => this.cb.start(); $('#rM').onclick = () => this.cb.menu(); $('#rN').onclick = () => this.cb.nextResort(); $('#rA').focus({ preventScroll: true });
   }
 }

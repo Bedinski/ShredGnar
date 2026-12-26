@@ -1,29 +1,55 @@
 // Keyboard, gamepad and touch folded into one state the physics can read.
 const GRAB_KEYS = { KeyJ: 'indy', KeyK: 'melon', KeyL: 'method', KeyU: 'mute', KeyI: 'stale', KeyO: 'nose', KeyP: 'tail', KeyZ: 'indy', KeyX: 'melon', KeyC: 'method' };
+const STICK = 46; // thumb travel, in CSS px, from centre to a full carve
 export class Input {
   constructor(el) {
     this.keys = new Set(); this.on = {}; this.touch = { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null }; this.pad = null; this.prevPad = {}; this.device = 'keys';
     addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code) && !(e.target instanceof HTMLInputElement)) e.preventDefault();
-      if (e.repeat) return; this.keys.add(e.code); this.device = 'keys'; this.on.key?.(e.code, e);
+      if (e.repeat) return; this.keys.add(e.code); this.use('keys'); this.on.key?.(e.code, e);
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => { this.keys.clear(); this.on.blur?.(); });
+    const away = () => { this.release(); this.on.blur?.(); };
+    addEventListener('blur', away); document.addEventListener('visibilitychange', () => { if (document.hidden) away(); this.on.visible?.(!document.hidden); });
+    addEventListener('touchstart', () => this.use('touch'), { passive: true, capture: true }); // also lets :active work on iOS
+    addEventListener('contextmenu', (e) => { if (this.device === 'touch') e.preventDefault(); });
     this._touch(el);
-    if (Input.touchFirst()) { this.device = 'touch'; document.body.classList.add('touch'); }
+    if (Input.touchFirst()) this.use('touch');
   }
+  /** On-screen controls follow whatever was used last, so a paired pad or keyboard clears them. */
+  use(d) { if (this.device !== d) { this.device = d; document.body.classList.toggle('touch', d === 'touch'); if (d !== 'touch') this.release(true); } }
+  /** Let go of everything: the page lost focus, paused or rotated under the player's thumbs. */
+  release(touchOnly) { if (!touchOnly) this.keys.clear(); Object.assign(this.touch, { steer: 0, up: 0, down: 0, jump: false, boost: false, grab: null }); document.querySelectorAll('#pads .down').forEach((b) => b.classList.remove('down')); this._endStick?.(); }
   static touchFirst() { return navigator.maxTouchPoints > 0 && !!window.matchMedia?.('(pointer: coarse)').matches; }
   _touch(el) {
-    let id = null, x0 = 0, y0 = 0;
-    el.addEventListener('touchstart', (e) => { this.device = 'touch'; document.body.classList.add('touch'); for (const t of e.changedTouches) if (id === null && t.clientX < innerWidth * 0.55) { id = t.identifier; x0 = t.clientX; y0 = t.clientY; } }, { passive: true });
-    el.addEventListener('touchmove', (e) => { for (const t of e.changedTouches) if (t.identifier === id) { const dx = (t.clientX - x0) / 58, dy = (t.clientY - y0) / 62; this.touch.steer = Math.max(-1, Math.min(1, dx)); this.touch.up = dy < -0.55 ? 1 : 0; this.touch.down = dy > 0.55 ? 1 : 0; } }, { passive: true });
-    const end = (e) => { for (const t of e.changedTouches) if (t.identifier === id) { id = null; Object.assign(this.touch, { steer: 0, up: 0, down: 0 }); } };
-    el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+    // A stick that appears under the thumb. Its centre trails the thumb once the
+    // stick is full over, so swapping edges never means dragging all the way back.
+    let id = null, x0 = 0, y0 = 0, lx = 0, ly = 0; const T = this.touch, clamp1 = (v) => Math.max(-1, Math.min(1, v));
+    const show = (nx, ny) => { const s = this.stick; if (!s) return; s.classList.add('on'); s.style.left = `${x0}px`; s.style.top = `${y0}px`; s.firstElementChild.style.transform = `translate(${(nx * 30).toFixed(1)}px,${(ny * 30).toFixed(1)}px)`; };
+    const end = (this._endStick = () => { id = null; T.steer = T.up = T.down = 0; const s = this.stick; if (s) { s.classList.remove('on'); s.style.left = s.style.top = s.firstElementChild.style.transform = ''; } });
+    el.addEventListener('touchstart', (e) => {
+      e.preventDefault(); // no edge-swipe back, loupe or double-tap zoom mid-run
+      if (id !== null && ![...e.touches].some((t) => t.identifier === id)) end();
+      for (const t of e.changedTouches) if (id === null && t.clientX < innerWidth * 0.58) { id = t.identifier; x0 = lx = t.clientX; y0 = ly = t.clientY; show(0, 0); }
+    }, { passive: false });
+    el.addEventListener('touchmove', (e) => {
+      for (const t of e.changedTouches) if (t.identifier === id) {
+        // Thumbs swing in arcs. On snow the up or down part of a sideways stroke is drift, never a tuck or a brake; in the air diagonals are fair game.
+        const mx = t.clientX - lx, my = t.clientY - ly; lx = t.clientX; ly = t.clientY; if (!this.air && Math.abs(mx) > Math.abs(my)) y0 += my;
+        let dx = t.clientX - x0, dy = t.clientY - y0; const ex = dx - clamp1(dx / STICK) * STICK, ey = dy - clamp1(dy / STICK) * STICK; x0 += ex; y0 += ey; dx = (dx - ex) / STICK; dy = (dy - ey) / STICK;
+        const ax = Math.abs(dx); T.steer = ax < 0.08 ? 0 : Math.sign(dx) * Math.pow((ax - 0.08) / 0.92, 1.15);
+        const v = (on, d) => (d > (on ? 0.4 : 0.66) && d > ax * (on ? 0.5 : 0.75) ? 1 : 0); T.up = v(T.up, -dy); T.down = v(T.down, dy); show(dx, dy);
+      }
+    }, { passive: true });
+    const up = (e) => { for (const t of e.changedTouches) if (t.identifier === id) end(); };
+    el.addEventListener('touchend', up); el.addEventListener('touchcancel', up);
   }
+  /** `value` may be a function, called once per press. */
   bindButton(el, prop, value = true) {
     const off = prop === 'grab' ? null : false;
-    el.addEventListener('pointerdown', (e) => { e.preventDefault(); this.touch[prop] = value; el.classList.add('down'); try { el.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } });
-    for (const n of ['pointerup', 'pointercancel']) el.addEventListener(n, () => { this.touch[prop] = off; el.classList.remove('down'); });
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false }); // no long-press menu or buzz
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); this.touch[prop] = typeof value === 'function' ? value() : value; el.classList.add('down'); try { el.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } });
+    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(n, () => { this.touch[prop] = off; el.classList.remove('down'); });
   }
   read(out) {
     const k = this.keys, h = (...c) => c.some((x) => k.has(x));
@@ -33,7 +59,7 @@ export class Input {
     const p = [...(navigator.getGamepads?.() || [])].find((q) => q && q.connected);
     if (p) {
       const dz = (v) => (Math.abs(v) < 0.14 ? 0 : Math.sign(v) * Math.pow((Math.abs(v) - 0.14) / 0.86, 1.25)), b = (i) => p.buttons[i]?.pressed;
-      const x = dz(p.axes[0] || 0), y = dz(p.axes[1] || 0); if (x || y || p.buttons.some((q) => q.pressed)) this.device = 'pad';
+      const x = dz(p.axes[0] || 0), y = dz(p.axes[1] || 0); if (x || y || p.buttons.some((q) => q.pressed)) this.use('pad');
       steer += x + (b(15) ? 1 : 0) - (b(14) ? 1 : 0); up = Math.max(up, -y > 0.35 ? -y : 0, b(12) ? 1 : 0); down = Math.max(down, y > 0.35 ? y : 0, b(13) ? 1 : 0, p.buttons[6]?.value || 0);
       jump ||= b(0); boost ||= b(5) || (p.buttons[7]?.value || 0) > 0.4; if (b(2)) grab = 'indy'; if (b(3)) grab = 'method'; if (b(1)) grab = 'melon'; if (b(4)) grab = 'tail';
       for (const [i, code] of [[9, 'Escape'], [0, 'PadA'], [1, 'PadB'], [14, 'PadL'], [15, 'PadR'], [8, 'KeyR']]) { if (b(i) && !this.prevPad[i]) this.on.key?.(code); this.prevPad[i] = b(i); }
